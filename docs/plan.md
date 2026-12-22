@@ -10,7 +10,7 @@
 | **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | Completed |
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram) | 3 | Completed |
-| **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | In Progress |
+| **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Completed |
 | **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | Not Started |
 
 ---
@@ -367,7 +367,7 @@
     cd frontend && npx tsc --noEmit && npm run lint && npm run build
     ```
 
-### - [ ] `P4-T5` — Frontend — Ticket Workflow UI & Complete Tenant Portal (`TENANT`)
+### - [x] `P4-T5` — Frontend — Ticket Workflow UI & Complete Tenant Portal (`TENANT`)
 - **Goal:** Complete the issue ticket UI for all 3 roles adhering strictly to the state machine, and build the full `TENANT` portal: view room/contract, view meter readings & invoices, upload ID card/payment proofs, and create/close/reopen tickets.
 - **Dependencies:** `P4-T1`, `P4-T4`.
 - **Planned files to create/update:**

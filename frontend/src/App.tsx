@@ -9,8 +9,10 @@ import { DashboardPage } from './pages/DashboardPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { LoginPage } from './pages/LoginPage';
 import { MeterReadingsPage } from './pages/MeterReadingsPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
 import { RoomsPage } from './pages/RoomsPage';
+import { TenantInvoicesPage } from './pages/tenant/TenantInvoicesPage';
+import { TenantOverviewPage } from './pages/tenant/TenantOverviewPage';
+import { TicketsPage } from './pages/TicketsPage';
 import { UsersPage } from './pages/UsersPage';
 
 function RoleHomeRedirect() {
@@ -52,26 +54,8 @@ export function App() {
               </Route>
 
               <Route element={<ProtectedRoute allowedRoles={['TENANT']} />}>
-                <Route
-                  path="/tenant/overview"
-                  element={
-                    <PlaceholderPage
-                      title="Tenant Overview"
-                      description="View your leased room and active contract, and manage your ID card and contract files."
-                      plannedTask="P4-T5"
-                    />
-                  }
-                />
-                <Route
-                  path="/tenant/invoices"
-                  element={
-                    <PlaceholderPage
-                      title="My Invoices"
-                      description="Check your monthly meter readings, review invoices, and upload payment proof documents."
-                      plannedTask="P4-T5"
-                    />
-                  }
-                />
+                <Route path="/tenant/overview" element={<TenantOverviewPage />} />
+                <Route path="/tenant/invoices" element={<TenantInvoicesPage />} />
               </Route>
 
               <Route
@@ -79,16 +63,7 @@ export function App() {
                   <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'TENANT']} />
                 }
               >
-                <Route
-                  path="/tickets"
-                  element={
-                    <PlaceholderPage
-                      title="Tickets"
-                      description="Track and manage room issue tickets with attachments and role-aware workflow transitions."
-                      plannedTask="P4-T5"
-                    />
-                  }
-                />
+                <Route path="/tickets" element={<TicketsPage />} />
               </Route>
             </Route>
           </Route>
