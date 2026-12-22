@@ -351,7 +351,7 @@
     cd frontend && npx tsc --noEmit && npm run lint && npm run build
     ```
 
-### - [ ] `P4-T4` — Frontend — Meter Readings, Invoices, Manual Billing Run & Revenue Dashboard
+### - [x] `P4-T4` — Frontend — Meter Readings, Invoices, Manual Billing Run & Revenue Dashboard
 - **Goal:** Build interfaces for recording monthly electricity–water meter readings, managing invoices, triggering manual invoice generation (`POST /api/billing/run`), marking invoices paid (`mark-paid`), and viewing a revenue overview for `OWNER`.
 - **Dependencies:** `P3-T2`, `P4-T3`.
 - **Planned files to create/update:**

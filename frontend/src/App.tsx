@@ -5,7 +5,10 @@ import { getDefaultRouteForRole } from './config/navigation';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { BuildingsPage } from './pages/BuildingsPage';
 import { ContractsPage } from './pages/ContractsPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { InvoicesPage } from './pages/InvoicesPage';
 import { LoginPage } from './pages/LoginPage';
+import { MeterReadingsPage } from './pages/MeterReadingsPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
 import { RoomsPage } from './pages/RoomsPage';
 import { UsersPage } from './pages/UsersPage';
@@ -39,40 +42,13 @@ export function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<AppLayout />}>
               <Route element={<ProtectedRoute allowedRoles={['OWNER', 'MANAGER']} />}>
-                <Route
-                  path="/dashboard"
-                  element={
-                    <PlaceholderPage
-                      title="Dashboard"
-                      description="Revenue summary by invoice status and room occupancy metrics across managed buildings."
-                      plannedTask="P4-T4"
-                    />
-                  }
-                />
+                <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/buildings" element={<BuildingsPage />} />
                 <Route path="/rooms" element={<RoomsPage />} />
                 <Route path="/contracts" element={<ContractsPage />} />
                 <Route path="/users" element={<UsersPage />} />
-                <Route
-                  path="/meter-readings"
-                  element={
-                    <PlaceholderPage
-                      title="Meter Readings"
-                      description="Record and inspect monthly electricity and water meter readings for each room."
-                      plannedTask="P4-T4"
-                    />
-                  }
-                />
-                <Route
-                  path="/invoices"
-                  element={
-                    <PlaceholderPage
-                      title="Invoices"
-                      description="Review invoice breakdowns, run manual billing, mark invoices paid, and view payment proofs."
-                      plannedTask="P4-T4"
-                    />
-                  }
-                />
+                <Route path="/meter-readings" element={<MeterReadingsPage />} />
+                <Route path="/invoices" element={<InvoicesPage />} />
               </Route>
 
               <Route element={<ProtectedRoute allowedRoles={['TENANT']} />}>
