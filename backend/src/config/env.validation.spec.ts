@@ -30,6 +30,21 @@ describe('validateEnv', () => {
     expect(result.MINIO_ACCESS_KEY).toBe('minioadmin');
     expect(result.MINIO_SECRET_KEY).toBe('test-minio-secret');
     expect(result.MINIO_BUCKET).toBe('proptech-uploads');
+    expect(result.REDIS_HOST).toBe('localhost');
+    expect(result.REDIS_PORT).toBe(6379);
+    expect(result.REDIS_PASSWORD).toBeUndefined();
+    expect(result.BILLING_CRON).toBe('0 2 1 * *');
+    expect(result.DEFAULT_SERVICE_FEE).toBe(0);
+    expect(result.INVOICE_DUE_DAYS).toBe(7);
+  });
+
+  it('treats empty REDIS_PASSWORD as undefined', () => {
+    const result = validateEnv({
+      ...baseValidEnv,
+      REDIS_PASSWORD: '',
+    });
+
+    expect(result.REDIS_PASSWORD).toBeUndefined();
   });
 
   it('parses valid explicit values', () => {
@@ -48,6 +63,12 @@ describe('validateEnv', () => {
       MINIO_ACCESS_KEY: 'prod-key',
       MINIO_SECRET_KEY: 'prod-secret-key',
       MINIO_BUCKET: 'prod-uploads',
+      REDIS_HOST: 'redis',
+      REDIS_PORT: '6380',
+      REDIS_PASSWORD: 'redis-secret-password',
+      BILLING_CRON: '30 1 2 * *',
+      DEFAULT_SERVICE_FEE: '150000',
+      INVOICE_DUE_DAYS: '10',
     });
 
     expect(result.NODE_ENV).toBe(Environment.Production);
@@ -63,6 +84,12 @@ describe('validateEnv', () => {
     expect(result.MINIO_ACCESS_KEY).toBe('prod-key');
     expect(result.MINIO_SECRET_KEY).toBe('prod-secret-key');
     expect(result.MINIO_BUCKET).toBe('prod-uploads');
+    expect(result.REDIS_HOST).toBe('redis');
+    expect(result.REDIS_PORT).toBe(6380);
+    expect(result.REDIS_PASSWORD).toBe('redis-secret-password');
+    expect(result.BILLING_CRON).toBe('30 1 2 * *');
+    expect(result.DEFAULT_SERVICE_FEE).toBe(150000);
+    expect(result.INVOICE_DUE_DAYS).toBe(10);
   });
 
   it('rejects missing required fields', () => {
@@ -122,6 +149,22 @@ describe('validateEnv', () => {
 
     expect(() =>
       validateEnv({ ...baseValidEnv, MINIO_PUBLIC_URL: 'not-a-url' }),
+    ).toThrow('Environment validation failed');
+
+    expect(() => validateEnv({ ...baseValidEnv, REDIS_PORT: '70000' })).toThrow(
+      'Environment validation failed',
+    );
+
+    expect(() =>
+      validateEnv({ ...baseValidEnv, BILLING_CRON: 'invalid-cron' }),
+    ).toThrow('Environment validation failed');
+
+    expect(() =>
+      validateEnv({ ...baseValidEnv, DEFAULT_SERVICE_FEE: '-1' }),
+    ).toThrow('Environment validation failed');
+
+    expect(() =>
+      validateEnv({ ...baseValidEnv, INVOICE_DUE_DAYS: '0' }),
     ).toThrow('Environment validation failed');
   });
 });

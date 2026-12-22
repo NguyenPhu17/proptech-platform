@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module, RequestMethod } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -6,6 +7,8 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { LoggerModule } from 'nestjs-pino';
 import pino from 'pino';
 import { AuthModule } from './auth/auth.module';
+import { BillingModule } from './billing/billing.module';
+import { buildRedisConnectionOptions } from './billing/billing.service';
 import { BuildingsModule } from './buildings/buildings.module';
 import { ContractsModule } from './contracts/contracts.module';
 import { FilesModule } from './files/files.module';
@@ -14,6 +17,7 @@ import { RolesGuard } from './common/guards/roles.guard';
 import { AuditLoggerModule } from './common/logger/audit-logger.module';
 import { LogLevel, validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
+import { InvoicesModule } from './invoices/invoices.module';
 import { MeterReadingsModule } from './meter-readings/meter-readings.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RoomsModule } from './rooms/rooms.module';
@@ -68,6 +72,13 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
         },
       }),
     }),
+    BullModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        connection: buildRedisConnectionOptions(configService),
+      }),
+    }),
     AuditLoggerModule,
     PrismaModule,
     HealthModule,
@@ -76,6 +87,8 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     RoomsModule,
     ContractsModule,
     MeterReadingsModule,
+    BillingModule,
+    InvoicesModule,
     FilesModule,
     UsersModule,
   ],

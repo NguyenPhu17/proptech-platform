@@ -236,7 +236,7 @@
     # Send electricCurr < electricPrev -> expect 400
     ```
 
-### - [ ] `P3-T2` — BullMQ Idempotent Invoice Scheduler, Structured JSON Logging & Invoices API
+### - [x] `P3-T2` — BullMQ Idempotent Invoice Scheduler, Structured JSON Logging & Invoices API
 - **Goal:** Set up BullMQ connected to Redis, implement a monthly repeatable job and manual `POST /api/billing/run` endpoint to generate invoices **idempotently** via `UNIQUE(contract_id, billing_month)` + PostgreSQL transactions, along with invoice query and mark-paid APIs.
 - **Dependencies:** `P3-T1`.
 - **Planned files to create/update:**

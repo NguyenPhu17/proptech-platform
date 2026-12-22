@@ -4,9 +4,11 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   Max,
   Min,
   validateSync,
@@ -126,6 +128,56 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   MINIO_BUCKET!: string;
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? 'localhost' : value,
+  )
+  @IsString()
+  @IsNotEmpty()
+  REDIS_HOST = 'localhost';
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? 6379 : Number(value),
+  )
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  REDIS_PORT = 6379;
+
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    return value;
+  })
+  @IsOptional()
+  @IsString()
+  REDIS_PASSWORD?: string;
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? '0 2 1 * *' : value,
+  )
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^\S+(\s+\S+){4,5}$/, {
+    message: 'BILLING_CRON must be a valid 5- or 6-field cron expression',
+  })
+  BILLING_CRON = '0 2 1 * *';
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? 0 : Number(value),
+  )
+  @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })
+  @Min(0)
+  DEFAULT_SERVICE_FEE = 0;
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? 7 : Number(value),
+  )
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  INVOICE_DUE_DAYS = 7;
 }
 
 export function validateEnv(
