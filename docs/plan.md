@@ -62,7 +62,7 @@
     curl -i http://localhost:3000/api/health
     ```
 
-### - [ ] `P1-T3` — Design Prisma Schema (10 tables), initial Migration, and Seed sample accounts
+### - [x] `P1-T3` — Design Prisma Schema (10 tables), initial Migration, and Seed sample accounts
 - **Goal:** Implement the complete 10-table PostgreSQL schema from `docs/spec.md` using Prisma ORM, enforce all `UNIQUE` constraints (especially `UNIQUE(contract_id, billing_month)` on `invoices`), generate the initial migration, wire up `PrismaService`, and seed 3 sample accounts (`OWNER`, `MANAGER`, `TENANT`).
 - **Dependencies:** `P1-T1`, `P1-T2`.
 - **Planned files to create/update:**

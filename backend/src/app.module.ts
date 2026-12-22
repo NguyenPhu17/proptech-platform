@@ -7,6 +7,7 @@ import pino from 'pino';
 import { AuditLoggerModule } from './common/logger/audit-logger.module';
 import { LogLevel, validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
+import { PrismaModule } from './prisma/prisma.module';
 
 const REQUEST_ID_HEADER = 'x-request-id';
 const MAX_REQUEST_ID_LENGTH = 128;
@@ -58,6 +59,7 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
       }),
     }),
     AuditLoggerModule,
+    PrismaModule,
     HealthModule,
   ],
 })

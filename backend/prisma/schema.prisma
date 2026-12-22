@@ -1,0 +1,276 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  OWNER
+  MANAGER
+  TENANT
+
+  @@map("user_role")
+}
+
+enum RoomStatus {
+  VACANT
+  OCCUPIED
+  MAINTENANCE
+
+  @@map("room_status")
+}
+
+enum ContractStatus {
+  ACTIVE
+  TERMINATED
+  EXPIRED
+
+  @@map("contract_status")
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  OVERDUE
+  CANCELLED
+
+  @@map("invoice_status")
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+
+  @@map("ticket_priority")
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+
+  @@map("ticket_status")
+}
+
+enum AttachmentOwnerType {
+  USER_ID_CARD
+  CONTRACT
+  TICKET
+  PAYMENT_PROOF
+
+  @@map("attachment_owner_type")
+}
+
+enum NotificationChannel {
+  EMAIL
+  TELEGRAM
+
+  @@map("notification_channel")
+}
+
+enum NotificationStatus {
+  SENT
+  FAILED
+
+  @@map("notification_status")
+}
+
+model User {
+  id             String   @id @default(uuid()) @db.Uuid
+  email          String   @unique @db.VarChar(255)
+  passwordHash   String   @map("password_hash") @db.VarChar(255)
+  fullName       String   @map("full_name") @db.VarChar(255)
+  phone          String?  @db.VarChar(30)
+  telegramChatId String?  @map("telegram_chat_id") @db.VarChar(64)
+  role           UserRole
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ownedBuildings       Building[]        @relation("BuildingOwner")
+  managedBuildings     BuildingManager[] @relation("BuildingManagerUser")
+  tenantContracts      Contract[]        @relation("ContractTenant")
+  recordedMeters       MeterReading[]    @relation("MeterReadingRecorder")
+  createdTickets       Ticket[]          @relation("TicketCreator")
+  assignedTickets      Ticket[]          @relation("TicketAssignee")
+  uploadedAttachments  Attachment[]      @relation("AttachmentUploader")
+
+  @@map("users")
+}
+
+model Building {
+  id                   String   @id @default(uuid()) @db.Uuid
+  name                 String   @db.VarChar(255)
+  address              String   @db.Text
+  ownerId              String   @map("owner_id") @db.Uuid
+  electricityUnitPrice Decimal  @map("electricity_unit_price") @db.Decimal(12, 2)
+  waterUnitPrice       Decimal  @map("water_unit_price") @db.Decimal(12, 2)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner    User              @relation("BuildingOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  managers BuildingManager[]
+  rooms    Room[]
+
+  @@index([ownerId])
+  @@map("buildings")
+}
+
+model BuildingManager {
+  buildingId String @map("building_id") @db.Uuid
+  managerId  String @map("manager_id") @db.Uuid
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  manager  User     @relation("BuildingManagerUser", fields: [managerId], references: [id], onDelete: Cascade)
+
+  @@id([buildingId, managerId])
+  @@index([managerId])
+  @@map("building_managers")
+}
+
+model Room {
+  id         String     @id @default(uuid()) @db.Uuid
+  buildingId String     @map("building_id") @db.Uuid
+  code       String     @db.VarChar(50)
+  floor      Int
+  areaSqm    Decimal    @map("area_sqm") @db.Decimal(8, 2)
+  baseRent   Decimal    @map("base_rent") @db.Decimal(14, 2)
+  status     RoomStatus @default(VACANT)
+
+  building      Building       @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  contracts     Contract[]
+  meterReadings MeterReading[]
+  invoices      Invoice[]
+  tickets       Ticket[]
+
+  @@unique([buildingId, code])
+  @@index([status])
+  @@map("rooms")
+}
+
+model Contract {
+  id            String         @id @default(uuid()) @db.Uuid
+  roomId        String         @map("room_id") @db.Uuid
+  tenantId      String         @map("tenant_id") @db.Uuid
+  startDate     DateTime       @map("start_date") @db.Date
+  endDate       DateTime       @map("end_date") @db.Date
+  depositAmount Decimal        @map("deposit_amount") @db.Decimal(14, 2)
+  monthlyRent   Decimal        @map("monthly_rent") @db.Decimal(14, 2)
+  status        ContractStatus @default(ACTIVE)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  room     Room      @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  tenant   User      @relation("ContractTenant", fields: [tenantId], references: [id], onDelete: Restrict)
+  invoices Invoice[]
+
+  @@index([roomId])
+  @@index([tenantId])
+  @@index([status])
+  @@map("contracts")
+}
+
+model MeterReading {
+  id           String   @id @default(uuid()) @db.Uuid
+  roomId       String   @map("room_id") @db.Uuid
+  billingMonth String   @map("billing_month") @db.VarChar(7)
+  electricPrev Decimal  @map("electric_prev") @db.Decimal(12, 2)
+  electricCurr Decimal  @map("electric_curr") @db.Decimal(12, 2)
+  waterPrev    Decimal  @map("water_prev") @db.Decimal(12, 2)
+  waterCurr    Decimal  @map("water_curr") @db.Decimal(12, 2)
+  recordedBy   String   @map("recorded_by") @db.Uuid
+  recordedAt   DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  room     Room @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  recorder User @relation("MeterReadingRecorder", fields: [recordedBy], references: [id], onDelete: Restrict)
+
+  @@unique([roomId, billingMonth])
+  @@index([billingMonth])
+  @@index([recordedBy])
+  @@map("meter_readings")
+}
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  contractId     String        @map("contract_id") @db.Uuid
+  roomId         String        @map("room_id") @db.Uuid
+  billingMonth   String        @map("billing_month") @db.VarChar(7)
+  rentAmount     Decimal       @map("rent_amount") @db.Decimal(14, 2)
+  electricAmount Decimal       @map("electric_amount") @db.Decimal(14, 2)
+  waterAmount    Decimal       @map("water_amount") @db.Decimal(14, 2)
+  serviceFee     Decimal       @default(0) @map("service_fee") @db.Decimal(14, 2)
+  totalAmount    Decimal       @map("total_amount") @db.Decimal(14, 2)
+  dueDate        DateTime      @map("due_date") @db.Date
+  status         InvoiceStatus @default(PENDING)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  paidAt         DateTime?     @map("paid_at") @db.Timestamptz(6)
+
+  contract         Contract          @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  room             Room              @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  notificationLogs NotificationLog[]
+
+  @@unique([contractId, billingMonth])
+  @@index([roomId])
+  @@index([billingMonth])
+  @@index([status])
+  @@map("invoices")
+}
+
+model Ticket {
+  id          String         @id @default(uuid()) @db.Uuid
+  roomId      String         @map("room_id") @db.Uuid
+  createdBy   String         @map("created_by") @db.Uuid
+  assignedTo  String?        @map("assigned_to") @db.Uuid
+  title       String         @db.VarChar(255)
+  description String         @db.Text
+  priority    TicketPriority @default(MEDIUM)
+  status      TicketStatus   @default(OPEN)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  room     Room  @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  creator  User  @relation("TicketCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  assignee User? @relation("TicketAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+
+  @@index([roomId])
+  @@index([createdBy])
+  @@index([assignedTo])
+  @@index([status])
+  @@map("tickets")
+}
+
+model Attachment {
+  id         String              @id @default(uuid()) @db.Uuid
+  ownerType  AttachmentOwnerType @map("owner_type")
+  ownerId    String              @map("owner_id") @db.Uuid
+  bucket     String              @db.VarChar(128)
+  objectKey  String              @unique @map("object_key") @db.VarChar(512)
+  mimeType   String              @map("mime_type") @db.VarChar(128)
+  sizeBytes  Int                 @map("size_bytes")
+  uploadedBy String              @map("uploaded_by") @db.Uuid
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  uploader User @relation("AttachmentUploader", fields: [uploadedBy], references: [id], onDelete: Restrict)
+
+  @@index([ownerType, ownerId])
+  @@index([uploadedBy])
+  @@map("attachments")
+}
+
+model NotificationLog {
+  id           String              @id @default(uuid()) @db.Uuid
+  invoiceId    String              @map("invoice_id") @db.Uuid
+  channel      NotificationChannel
+  recipient    String              @db.VarChar(255)
+  status       NotificationStatus
+  errorMessage String?             @map("error_message") @db.Text
+  sentAt       DateTime            @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@index([status])
+  @@map("notification_logs")
+}
