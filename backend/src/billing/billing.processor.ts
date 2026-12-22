@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ContractStatus, InvoiceStatus, Prisma } from '@prisma/client';
 import { Job } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BILLING_QUEUE_NAME,
@@ -12,16 +13,17 @@ import {
 } from './billing.service';
 
 type ContractBillingOutcome =
-  | 'created'
-  | 'skipped'
-  | 'missing_meter_reading'
-  | 'invalid_meter_reading';
+  | { status: 'created'; invoiceId: string }
+  | { status: 'skipped' }
+  | { status: 'missing_meter_reading' }
+  | { status: 'invalid_meter_reading' };
 
 @Processor(BILLING_QUEUE_NAME)
 export class BillingProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    private readonly notificationsService: NotificationsService,
     private readonly logger: PinoLogger,
   ) {
     super();
@@ -78,6 +80,11 @@ export class BillingProcessor extends WorkerHost {
         id: true,
         roomId: true,
         monthlyRent: true,
+        tenant: {
+          select: {
+            telegramChatId: true,
+          },
+        },
         room: {
           select: {
             buildingId: true,
@@ -108,7 +115,7 @@ export class BillingProcessor extends WorkerHost {
             });
 
             if (existing) {
-              return 'skipped';
+              return { status: 'skipped' };
             }
 
             const meterReading = await tx.meterReading.findUnique({
@@ -127,7 +134,7 @@ export class BillingProcessor extends WorkerHost {
             });
 
             if (!meterReading) {
-              return 'missing_meter_reading';
+              return { status: 'missing_meter_reading' };
             }
 
             const electricUsage = meterReading.electricCurr.minus(
@@ -138,7 +145,7 @@ export class BillingProcessor extends WorkerHost {
             );
 
             if (electricUsage.isNegative() || waterUsage.isNegative()) {
-              return 'invalid_meter_reading';
+              return { status: 'invalid_meter_reading' };
             }
 
             const electricAmount = electricUsage
@@ -154,7 +161,7 @@ export class BillingProcessor extends WorkerHost {
               .plus(normalizedServiceFee)
               .toDecimalPlaces(2);
 
-            await tx.invoice.create({
+            const createdInvoice = await tx.invoice.create({
               data: {
                 contractId: contract.id,
                 roomId: contract.roomId,
@@ -167,17 +174,43 @@ export class BillingProcessor extends WorkerHost {
                 dueDate,
                 status: InvoiceStatus.PENDING,
               },
+              select: {
+                id: true,
+              },
             });
 
-            return 'created';
+            return { status: 'created', invoiceId: createdInvoice.id };
           },
         );
 
-        if (outcome === 'created') {
+        if (outcome.status === 'created') {
           createdCount += 1;
-        } else if (outcome === 'skipped') {
+          try {
+            await this.notificationsService.enqueueInvoiceNotifications({
+              invoiceId: outcome.invoiceId,
+              billingMonth,
+              reason: 'INVOICE_CREATED',
+              tenantTelegramChatId: contract.tenant.telegramChatId,
+            });
+          } catch (notifyError: unknown) {
+            this.logger.warn(
+              {
+                logType: 'billing_notification_enqueue_failed',
+                jobId,
+                billingMonth,
+                contractId: contract.id,
+                invoiceId: outcome.invoiceId,
+                errorMessage:
+                  notifyError instanceof Error
+                    ? notifyError.message
+                    : String(notifyError),
+              },
+              'billing_notification_enqueue_failed',
+            );
+          }
+        } else if (outcome.status === 'skipped') {
           skippedCount += 1;
-        } else if (outcome === 'missing_meter_reading') {
+        } else if (outcome.status === 'missing_meter_reading') {
           failedCount += 1;
           this.logger.warn(
             {

@@ -19,6 +19,7 @@ import { LogLevel, validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { MeterReadingsModule } from './meter-readings/meter-readings.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RoomsModule } from './rooms/rooms.module';
 import { UsersModule } from './users/users.module';
@@ -89,6 +90,7 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     MeterReadingsModule,
     BillingModule,
     InvoicesModule,
+    NotificationsModule,
     FilesModule,
     UsersModule,
   ],

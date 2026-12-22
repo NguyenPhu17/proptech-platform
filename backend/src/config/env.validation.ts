@@ -178,6 +178,34 @@ export class EnvironmentVariables {
   @Min(1)
   @Max(90)
   INVOICE_DUE_DAYS = 7;
+
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    return typeof value === 'string' ? value.trim() : value;
+  })
+  @IsOptional()
+  @IsString()
+  TELEGRAM_BOT_TOKEN?: string;
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? '0 8 * * *' : value,
+  )
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^\S+(\s+\S+){4,5}$/, {
+    message: 'REMINDER_CRON must be a valid 5- or 6-field cron expression',
+  })
+  REMINDER_CRON = '0 8 * * *';
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? 3 : Number(value),
+  )
+  @IsInt()
+  @Min(0)
+  @Max(90)
+  REMINDER_DAYS_BEFORE_DUE = 3;
 }
 
 export function validateEnv(

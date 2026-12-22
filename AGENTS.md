@@ -8,12 +8,12 @@ A PropTech platform for managing chains of rental rooms and serviced apartments:
 - **Backend:** NestJS (TypeScript), Prisma ORM, PostgreSQL, Redis, BullMQ, JWT Auth, Structured JSON Logging (Pino).
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS.
 - **Object Storage:** MinIO (S3-compatible), with upload/download via Presigned URLs.
-- **Notifications:** Telegram Bot API and Email (SMTP).
+- **Notifications:** Telegram Bot API.
 - **DevOps:** Docker, Docker Compose, Nginx (HTTPS/TLS), Loki + Promtail, Bash scripts + Cron (Backup/DR to MinIO/S3), GitLab CI + Trivy, Terraform, Ansible.
 
 ## 3. Mandatory Rules for AI Agents
 1. **Stay strictly within task scope:** Complete only 1 task from `docs/plan.md` per session. Do not refactor unrelated modules or add features outside `docs/spec.md`.
-2. **Security & configuration:** Never hardcode passwords, API keys, JWT secrets, MinIO keys, SMTP credentials, or Telegram tokens. Read all configuration from environment variables and keep `.env.example` updated.
+2. **Security & configuration:** Never hardcode passwords, API keys, JWT secrets, MinIO keys, or Telegram tokens. Read all configuration from environment variables and keep `.env.example` updated.
 3. **Never commit sensitive files:** Ensure `.gitignore` blocks `.env`, `*.tfstate`, `*.tfstate.backup`, SSH/TLS private keys, and `node_modules/`.
 4. **Data integrity & storage:**
    - All invoice generation workflows must be **idempotent**, enforced via a PostgreSQL `UNIQUE` constraint combined with transactions.

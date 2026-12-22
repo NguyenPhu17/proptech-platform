@@ -5,6 +5,7 @@ import { Job, Queue } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { AuditLoggerService } from '../common/logger/audit-logger.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { BillingProcessor } from './billing.processor';
 import {
@@ -46,6 +47,7 @@ describe('BillingProcessor', () => {
     meterReading: { findUnique: jest.Mock };
   };
   let configService: { get: jest.Mock };
+  let notificationsService: { enqueueInvoiceNotifications: jest.Mock };
   let logger: {
     setContext: jest.Mock;
     info: jest.Mock;
@@ -57,6 +59,9 @@ describe('BillingProcessor', () => {
     id: 'contract-1',
     roomId: 'room-1',
     monthlyRent: new Prisma.Decimal('4500000.00'),
+    tenant: {
+      telegramChatId: '123456',
+    },
     room: {
       buildingId: 'building-1',
       building: {
@@ -70,6 +75,9 @@ describe('BillingProcessor', () => {
     id: 'contract-2',
     roomId: 'room-2',
     monthlyRent: new Prisma.Decimal('5000000.00'),
+    tenant: {
+      telegramChatId: null,
+    },
     room: {
       buildingId: 'building-1',
       building: {
@@ -153,6 +161,13 @@ describe('BillingProcessor', () => {
       }),
     };
 
+    notificationsService = {
+      enqueueInvoiceNotifications: jest.fn().mockResolvedValue({
+        enqueuedChannels: ['TELEGRAM'],
+        jobIds: ['notif-1'],
+      }),
+    };
+
     logger = {
       setContext: jest.fn(),
       info: jest.fn(),
@@ -163,6 +178,7 @@ describe('BillingProcessor', () => {
     processor = new BillingProcessor(
       prisma as unknown as PrismaService,
       configService as unknown as ConfigService,
+      notificationsService as unknown as NotificationsService,
       logger as unknown as PinoLogger,
     );
   });
@@ -233,6 +249,17 @@ describe('BillingProcessor', () => {
       }),
       'billing_job_completed',
     );
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).toHaveBeenCalledWith({
+      invoiceId: 'contract-1:2026-12',
+      billingMonth: '2026-12',
+      reason: 'INVOICE_CREATED',
+      tenantTelegramChatId: '123456',
+    });
   });
 
   it('is strictly idempotent across two consecutive runs for the same billingMonth', async () => {
@@ -271,6 +298,9 @@ describe('BillingProcessor', () => {
     expect(secondRun.skippedCount).toBe(2);
     expect(secondRun.failedCount).toBe(0);
     expect(storedInvoices.size).toBe(2);
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).toHaveBeenCalledTimes(2);
 
     expect(logger.info).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -312,6 +342,9 @@ describe('BillingProcessor', () => {
     expect(result.createdCount).toBe(0);
     expect(result.skippedCount).toBe(1);
     expect(result.failedCount).toBe(0);
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({
         jobId: 'job-race-1',
@@ -353,6 +386,17 @@ describe('BillingProcessor', () => {
     expect(result.createdCount).toBe(1);
     expect(result.skippedCount).toBe(0);
     expect(result.failedCount).toBe(1);
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).toHaveBeenCalledWith({
+      invoiceId: 'contract-2:2026-12',
+      billingMonth: '2026-12',
+      reason: 'INVOICE_CREATED',
+      tenantTelegramChatId: null,
+    });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({
         jobId: 'job-missing-1',
@@ -373,6 +417,39 @@ describe('BillingProcessor', () => {
         durationMs: expect.any(Number),
       }),
       'billing_job_completed',
+    );
+  });
+
+  it('keeps createdCount intact and logs warning when notification enqueue fails', async () => {
+    prisma.contract.findMany.mockResolvedValue([contractOne]);
+    meterReadings.set('room-1:2026-12', {
+      electricPrev: new Prisma.Decimal('10'),
+      electricCurr: new Prisma.Decimal('20'),
+      waterPrev: new Prisma.Decimal('1'),
+      waterCurr: new Prisma.Decimal('2'),
+    });
+    notificationsService.enqueueInvoiceNotifications.mockRejectedValueOnce(
+      new Error('Redis queue unavailable'),
+    );
+
+    const result = await processor.process(
+      makeJob('job-notify-err', {
+        billingMonth: '2026-12',
+        source: 'manual',
+      }),
+    );
+
+    expect(result.createdCount).toBe(1);
+    expect(result.skippedCount).toBe(0);
+    expect(result.failedCount).toBe(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        logType: 'billing_notification_enqueue_failed',
+        jobId: 'job-notify-err',
+        invoiceId: 'contract-1:2026-12',
+        errorMessage: 'Redis queue unavailable',
+      }),
+      'billing_notification_enqueue_failed',
     );
   });
 

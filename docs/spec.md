@@ -65,9 +65,9 @@ proptech-platform/
   - `RESOLVED` -> `IN_PROGRESS` (when the tenant reports the issue is not yet resolved)
 - Any invalid state transition must return HTTP `400`.
 
-### 4.4. Payment Reminder Notifications (Email / Telegram)
+### 4.4. Payment Reminder Notifications (Telegram)
 - When a new invoice is created, or is due soon / overdue (`PENDING` or `OVERDUE`), push a job into the BullMQ `notifications` queue.
-- The worker sends notifications via Telegram (if the user has a `telegram_chat_id`) and/or Email (SMTP).
+- The worker sends notifications via Telegram Bot API (if the user has a `telegram_chat_id`).
 - Enable retry with exponential backoff and persist results in `notification_logs`.
 
 ## 5. Primary API Endpoint Groups

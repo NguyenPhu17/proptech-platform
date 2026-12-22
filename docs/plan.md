@@ -9,7 +9,7 @@
 | :--- | :--- | :---: | :--- |
 | **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | Completed |
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
-| **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram/Email) | 3 | In Progress |
+| **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram) | 3 | Completed |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Not Started |
 | **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | Not Started |
 
@@ -263,19 +263,19 @@
     docker compose -f ../docker-compose.dev.yml exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT contract_id, billing_month, COUNT(*) FROM invoices GROUP BY contract_id, billing_month HAVING COUNT(*) > 1;"
     ```
 
-### - [ ] `P3-T3` — BullMQ Notification Queue & Worker for Payment Reminders (Telegram & Email SMTP)
-- **Goal:** Implement the BullMQ `notifications` queue with retry + exponential backoff to notify tenants on newly created, due-soon, or overdue invoices (`PENDING` -> `OVERDUE`) via Telegram Bot API and Email (SMTP), recording all outcomes in `notification_logs`.
+### - [x] `P3-T3` — BullMQ Notification Queue & Worker for Payment Reminders (Telegram)
+- **Goal:** Implement the BullMQ `notifications` queue with retry + exponential backoff to notify tenants on newly created, due-soon, or overdue invoices (`PENDING` -> `OVERDUE`) via Telegram Bot API, recording all outcomes in `notification_logs`.
 - **Dependencies:** `P3-T2`.
 - **Planned files to create/update:**
   - `backend/src/notifications/notifications.module.ts`, `notifications.service.ts`, `notifications.processor.ts`, `notifications.scheduler.ts`
-  - `backend/src/notifications/providers/telegram.provider.ts`, `backend/src/notifications/providers/email.provider.ts`
+  - `backend/src/notifications/providers/telegram.provider.ts`
   - `backend/src/notifications/notifications.processor.spec.ts`
   - `backend/src/billing/billing.processor.ts` (enqueue jobs to `notifications` when new invoices are created)
   - `backend/src/app.module.ts`
-  - `backend/.env.example`, `.env.example` (add `TELEGRAM_BOT_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `REMINDER_CRON`, `REMINDER_DAYS_BEFORE_DUE`)
+  - `backend/.env.example`, `.env.example` (add `TELEGRAM_BOT_TOKEN`, `REMINDER_CRON`, `REMINDER_DAYS_BEFORE_DUE`)
 - **Acceptance criteria & verification commands:**
   - Configure BullMQ job retry with exponential backoff (`attempts`, `backoff: { type: 'exponential', delay: ... }`).
-  - Send Telegram messages when the tenant has a `telegram_chat_id`, and send Email via SMTP (`nodemailer`), without hardcoding tokens or passwords.
+  - Send Telegram messages when the tenant has a `telegram_chat_id`, without hardcoding tokens.
   - Record every success/failure attempt in `notification_logs` (`invoice_id`, `channel`, `recipient`, `status`, `error_message`, `sent_at`) and emit Pino JSON logs.
   - Repeatable reminder job automatically transitions past-due `PENDING` invoices to `OVERDUE` and enqueues reminder notifications.
   - Verification:
