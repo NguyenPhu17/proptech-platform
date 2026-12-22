@@ -53,6 +53,17 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   DATABASE_URL!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  JWT_SECRET!: string;
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? '1d' : value,
+  )
+  @IsString()
+  @IsNotEmpty()
+  JWT_EXPIRES_IN = '1d';
 }
 
 export function validateEnv(

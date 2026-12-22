@@ -3,6 +3,7 @@ import {
   Get,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { Public } from '../common/decorators/public.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface HealthResponse {
@@ -13,6 +14,7 @@ export interface HealthResponse {
   uptimeSeconds: number;
 }
 
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}

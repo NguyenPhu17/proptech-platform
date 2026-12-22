@@ -1,9 +1,13 @@
 import { Module, RequestMethod } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { randomUUID } from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { LoggerModule } from 'nestjs-pino';
 import pino from 'pino';
+import { AuthModule } from './auth/auth.module';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { RolesGuard } from './common/guards/roles.guard';
 import { AuditLoggerModule } from './common/logger/audit-logger.module';
 import { LogLevel, validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
@@ -61,6 +65,17 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     AuditLoggerModule,
     PrismaModule,
     HealthModule,
+    AuthModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
+    },
   ],
 })
 export class AppModule {}

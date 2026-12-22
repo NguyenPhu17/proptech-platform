@@ -7,7 +7,7 @@
 
 | Phase | Main Scope | Tasks | Status |
 | :--- | :--- | :---: | :--- |
-| **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | In Progress |
+| **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | Completed |
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Not Started |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram/Email) | 3 | Not Started |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Not Started |
@@ -88,7 +88,7 @@
     curl -f http://localhost:3000/api/health
     ```
 
-### - [ ] `P1-T4` — Implement Auth (JWT) and RBAC Guards (`OWNER`, `MANAGER`, `TENANT`) + Audit Log
+### - [x] `P1-T4` — Implement Auth (JWT) and RBAC Guards (`OWNER`, `MANAGER`, `TENANT`) + Audit Log
 - **Goal:** Implement JWT authentication and RBAC authorization as default global guards; allow only `/api/auth/login` and `/api/health` to be public; implement `/api/auth/register` (RBAC-controlled, disallowing self-registration of `OWNER`) and `/api/auth/me`.
 - **Dependencies:** `P1-T3`.
 - **Planned files to create/update:**
