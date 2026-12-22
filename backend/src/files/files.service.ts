@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { AttachmentOwnerType, Prisma, UserRole } from '@prisma/client';
@@ -45,6 +46,19 @@ interface BuildingAccessRecord {
   managers: Array<{ managerId: string }>;
 }
 
+interface UserIdCardAccessRecord {
+  id: string;
+  role: UserRole;
+  managedBuildings: Array<{
+    building: { ownerId: string };
+  }>;
+  tenantContracts: Array<{
+    room: {
+      building: BuildingAccessRecord;
+    };
+  }>;
+}
+
 export interface AttachmentResponse {
   id: string;
   ownerType: AttachmentOwnerType;
@@ -72,6 +86,8 @@ export interface PresignDownloadResponse {
 
 @Injectable()
 export class FilesService {
+  private readonly logger = new Logger(FilesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly minioService: MinioService,
@@ -217,6 +233,13 @@ export class FilesService {
       actualSize <= 0 ||
       actualSize > MAX_FILE_SIZE_BYTES
     ) {
+      await this.cleanupRejectedObject(
+        dto.objectKey,
+        'invalid_stored_file_size',
+        actor,
+        resource,
+        requestId,
+      );
       this.auditLogger.log({
         userId: actor.id,
         action: 'files.confirm',
@@ -236,6 +259,13 @@ export class FilesService {
 
     const actualMimeType = this.normalizeMimeType(objectMeta.contentType);
     if (!actualMimeType || !this.isAllowedMimeType(actualMimeType)) {
+      await this.cleanupRejectedObject(
+        dto.objectKey,
+        'invalid_stored_mime_type',
+        actor,
+        resource,
+        requestId,
+      );
       this.auditLogger.log({
         userId: actor.id,
         action: 'files.confirm',
@@ -252,6 +282,13 @@ export class FilesService {
     }
 
     if (actualMimeType !== dto.mimeType) {
+      await this.cleanupRejectedObject(
+        dto.objectKey,
+        'mime_type_mismatch',
+        actor,
+        resource,
+        requestId,
+      );
       this.auditLogger.log({
         userId: actor.id,
         action: 'files.confirm',
@@ -414,7 +451,31 @@ export class FilesService {
       case AttachmentOwnerType.USER_ID_CARD: {
         const targetUser = await this.prisma.user.findUnique({
           where: { id: ownerId },
-          select: { id: true, role: true },
+          select: {
+            id: true,
+            role: true,
+            managedBuildings: {
+              select: {
+                building: {
+                  select: { ownerId: true },
+                },
+              },
+            },
+            tenantContracts: {
+              select: {
+                room: {
+                  select: {
+                    building: {
+                      select: {
+                        ownerId: true,
+                        managers: { select: { managerId: true } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         });
         if (!targetUser) {
           throw new NotFoundException('User not found');
@@ -563,19 +624,41 @@ export class FilesService {
   }
 
   private canAccessUserIdCard(
-    targetUser: { id: string; role: UserRole },
+    targetUser: UserIdCardAccessRecord,
     actor: AuthenticatedUser,
   ): boolean {
+    if (targetUser.id === actor.id) {
+      return true;
+    }
+
     if (actor.role === UserRole.TENANT) {
-      return targetUser.id === actor.id;
+      return false;
     }
 
     if (actor.role === UserRole.OWNER) {
-      return targetUser.role !== UserRole.OWNER || targetUser.id === actor.id;
+      if (targetUser.role === UserRole.MANAGER) {
+        return targetUser.managedBuildings.some(
+          (entry) => entry.building.ownerId === actor.id,
+        );
+      }
+
+      if (targetUser.role === UserRole.TENANT) {
+        return targetUser.tenantContracts.some((contract) =>
+          this.hasBuildingAccess(contract.room.building, actor),
+        );
+      }
+
+      return false;
     }
 
     if (actor.role === UserRole.MANAGER) {
-      return targetUser.role === UserRole.TENANT || targetUser.id === actor.id;
+      if (targetUser.role !== UserRole.TENANT) {
+        return false;
+      }
+
+      return targetUser.tenantContracts.some((contract) =>
+        this.hasBuildingAccess(contract.room.building, actor),
+      );
     }
 
     return false;
@@ -673,6 +756,29 @@ export class FilesService {
       return undefined;
     }
     return contentType.split(';')[0].trim().toLowerCase();
+  }
+
+  private async cleanupRejectedObject(
+    objectKey: string,
+    reason: string,
+    actor: AuthenticatedUser,
+    resource: string,
+    requestId: string,
+  ): Promise<void> {
+    try {
+      await this.minioService.deleteObject(objectKey);
+    } catch (error: unknown) {
+      this.logger.warn({
+        action: 'files.confirm.cleanup_rejected_object',
+        userId: actor.id,
+        resource,
+        requestId,
+        objectKey,
+        reason,
+        status: 'FAILURE',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private logDenied(

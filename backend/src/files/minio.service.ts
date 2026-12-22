@@ -1,5 +1,6 @@
 import {
   CreateBucketCommand,
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
@@ -194,6 +195,17 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
     });
 
     return getSignedUrl(this.presignClient, command, { expiresIn });
+  }
+
+  async deleteObject(objectKey: string): Promise<void> {
+    await this.ensureBucketExists();
+
+    await this.internalClient.send(
+      new DeleteObjectCommand({
+        Bucket: this.bucket,
+        Key: objectKey,
+      }),
+    );
   }
 
   private isNotFoundError(error: unknown): boolean {

@@ -33,6 +33,7 @@ describe('FilesService', () => {
     headObject: jest.Mock;
     presignPutObject: jest.Mock;
     presignGetObject: jest.Mock;
+    deleteObject: jest.Mock;
   };
   let auditLogger: { log: jest.Mock };
 
@@ -151,6 +152,7 @@ describe('FilesService', () => {
       presignGetObject: jest
         .fn()
         .mockResolvedValue('http://localhost:9000/proptech-uploads/signed-get'),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
     };
     auditLogger = {
       log: jest.fn(),
@@ -297,10 +299,18 @@ describe('FilesService', () => {
       );
     });
 
-    it('enforces USER_ID_CARD RBAC for OWNER, MANAGER, and TENANT', async () => {
-      prisma.user.findUnique.mockResolvedValue({
+    it('enforces USER_ID_CARD RBAC for OWNER, MANAGER, and TENANT across buildings and owners', async () => {
+      const otherBuilding = {
+        ownerId: otherOwnerActor.id,
+        managers: [{ managerId: otherManagerActor.id }],
+      };
+
+      // OWNER cannot access another OWNER's CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
         id: otherOwnerActor.id,
         role: UserRole.OWNER,
+        managedBuildings: [],
+        tenantContracts: [],
       });
       await expect(
         service.presignUpload(
@@ -315,9 +325,152 @@ describe('FilesService', () => {
         ),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
-      prisma.user.findUnique.mockResolvedValue({
+      // OWNER can access own CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: ownerActor.id,
+        role: UserRole.OWNER,
+        managedBuildings: [],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: ownerActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7b',
+        ),
+      ).resolves.toMatchObject({ bucket, expiresIn: 300 });
+
+      // OWNER can access MANAGER assigned to own building
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: managerActor.id,
+        role: UserRole.MANAGER,
+        managedBuildings: [{ building: { ownerId: ownerActor.id } }],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: managerActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7c',
+        ),
+      ).resolves.toMatchObject({ bucket, expiresIn: 300 });
+
+      // OWNER cannot access MANAGER assigned only to another OWNER's building
+      prisma.user.findUnique.mockResolvedValueOnce({
         id: otherManagerActor.id,
         role: UserRole.MANAGER,
+        managedBuildings: [{ building: { ownerId: otherOwnerActor.id } }],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: otherManagerActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7d',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // OWNER cannot access unassigned MANAGER
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: otherManagerActor.id,
+        role: UserRole.MANAGER,
+        managedBuildings: [],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: otherManagerActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7e',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // OWNER can access TENANT with contract in own building
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: tenantActor.id,
+        role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [{ room: { building: ownedBuilding } }],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: tenantActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7f',
+        ),
+      ).resolves.toMatchObject({ bucket, expiresIn: 300 });
+
+      // OWNER cannot access TENANT belonging to another OWNER
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: otherTenantActor.id,
+        role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [{ room: { building: otherBuilding } }],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: otherTenantActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7g',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // OWNER cannot access TENANT with no contracts
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: otherTenantActor.id,
+        role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: otherTenantActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          ownerActor,
+          'req-7h',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // MANAGER cannot access another MANAGER's CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: otherManagerActor.id,
+        role: UserRole.MANAGER,
+        managedBuildings: [],
+        tenantContracts: [],
       });
       await expect(
         service.presignUpload(
@@ -332,9 +485,112 @@ describe('FilesService', () => {
         ),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
-      prisma.user.findUnique.mockResolvedValue({
+      // MANAGER cannot access OWNER's CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: ownerActor.id,
+        role: UserRole.OWNER,
+        managedBuildings: [],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: ownerActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          managerActor,
+          'req-8b',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // MANAGER can access own CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: managerActor.id,
+        role: UserRole.MANAGER,
+        managedBuildings: [{ building: { ownerId: ownerActor.id } }],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: managerActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          managerActor,
+          'req-8c',
+        ),
+      ).resolves.toMatchObject({ bucket, expiresIn: 300 });
+
+      // MANAGER cannot access TENANT from another building
+      prisma.user.findUnique.mockResolvedValueOnce({
         id: otherTenantActor.id,
         role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [{ room: { building: otherBuilding } }],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: otherTenantActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          managerActor,
+          'req-8d',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // MANAGER cannot access TENANT with no contracts
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: otherTenantActor.id,
+        role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: otherTenantActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          managerActor,
+          'req-8e',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // MANAGER can access TENANT with contract in managed building
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: tenantActor.id,
+        role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [{ room: { building: ownedBuilding } }],
+      });
+      await expect(
+        service.presignUpload(
+          {
+            ownerType: AttachmentOwnerType.USER_ID_CARD,
+            ownerId: tenantActor.id,
+            mimeType: 'image/jpeg',
+            sizeBytes: 1000,
+          },
+          managerActor,
+          'req-10',
+        ),
+      ).resolves.toMatchObject({ bucket, expiresIn: 300 });
+
+      // TENANT cannot access another TENANT's CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
+        id: otherTenantActor.id,
+        role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [],
       });
       await expect(
         service.presignUpload(
@@ -349,9 +605,12 @@ describe('FilesService', () => {
         ),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
-      prisma.user.findUnique.mockResolvedValue({
+      // TENANT can access own CCCD
+      prisma.user.findUnique.mockResolvedValueOnce({
         id: tenantActor.id,
         role: UserRole.TENANT,
+        managedBuildings: [],
+        tenantContracts: [],
       });
       await expect(
         service.presignUpload(
@@ -361,8 +620,8 @@ describe('FilesService', () => {
             mimeType: 'image/jpeg',
             sizeBytes: 1000,
           },
-          managerActor,
-          'req-10',
+          tenantActor,
+          'req-9b',
         ),
       ).resolves.toMatchObject({ bucket, expiresIn: 300 });
     });
@@ -464,6 +723,7 @@ describe('FilesService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect(prisma.attachment.create).not.toHaveBeenCalled();
+      expect(minioService.deleteObject).not.toHaveBeenCalled();
     });
 
     it('rejects objectKey that does not match ownerType/ownerId prefix', async () => {
@@ -512,13 +772,13 @@ describe('FilesService', () => {
       expect(minioService.headObject).not.toHaveBeenCalled();
     });
 
-    it('rejects stored object exceeding 10MB or with mismatched MIME type', async () => {
+    it('rejects and deletes stored object exceeding 10MB, <= 0 bytes, invalid MIME, or mismatched MIME', async () => {
       prisma.invoice.findUnique.mockResolvedValue(sampleInvoice);
+
       minioService.headObject.mockResolvedValueOnce({
         contentType: 'image/png',
         contentLength: MAX_FILE_SIZE_BYTES + 1,
       });
-
       await expect(
         service.confirmUpload(
           {
@@ -534,10 +794,45 @@ describe('FilesService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
 
       minioService.headObject.mockResolvedValueOnce({
+        contentType: 'image/png',
+        contentLength: 0,
+      });
+      await expect(
+        service.confirmUpload(
+          {
+            ownerType: AttachmentOwnerType.PAYMENT_PROOF,
+            ownerId: invoiceId,
+            objectKey: validKey,
+            mimeType: 'image/png',
+            sizeBytes: 1024,
+          },
+          tenantActor,
+          'req-17b',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      minioService.headObject.mockResolvedValueOnce({
+        contentType: 'application/x-msdownload',
+        contentLength: 1024,
+      });
+      await expect(
+        service.confirmUpload(
+          {
+            ownerType: AttachmentOwnerType.PAYMENT_PROOF,
+            ownerId: invoiceId,
+            objectKey: validKey,
+            mimeType: 'image/png',
+            sizeBytes: 1024,
+          },
+          tenantActor,
+          'req-17c',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      minioService.headObject.mockResolvedValueOnce({
         contentType: 'application/pdf',
         contentLength: 1024,
       });
-
       await expect(
         service.confirmUpload(
           {
@@ -551,9 +846,52 @@ describe('FilesService', () => {
           'req-18',
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(minioService.deleteObject).toHaveBeenCalledTimes(4);
+      expect(minioService.deleteObject).toHaveBeenCalledWith(validKey);
     });
 
-    it('throws ConflictException when objectKey already exists (P2002)', async () => {
+    it('logs warning and preserves BadRequestException when cleanup deleteObject fails', async () => {
+      prisma.invoice.findUnique.mockResolvedValue(sampleInvoice);
+      minioService.headObject.mockResolvedValueOnce({
+        contentType: 'application/pdf',
+        contentLength: 1024,
+      });
+      minioService.deleteObject.mockRejectedValueOnce(new Error('MinIO down'));
+      const warnSpy = jest
+        .spyOn(
+          (service as unknown as { logger: { warn: jest.Mock } }).logger,
+          'warn',
+        )
+        .mockImplementation();
+
+      await expect(
+        service.confirmUpload(
+          {
+            ownerType: AttachmentOwnerType.PAYMENT_PROOF,
+            ownerId: invoiceId,
+            objectKey: validKey,
+            mimeType: 'image/png',
+            sizeBytes: 1024,
+          },
+          tenantActor,
+          'req-18b',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(minioService.deleteObject).toHaveBeenCalledWith(validKey);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'files.confirm.cleanup_rejected_object',
+          objectKey: validKey,
+          status: 'FAILURE',
+          error: 'MinIO down',
+        }),
+      );
+      warnSpy.mockRestore();
+    });
+
+    it('throws ConflictException when objectKey already exists (P2002) without deleting object', async () => {
       prisma.invoice.findUnique.mockResolvedValue(sampleInvoice);
       minioService.headObject.mockResolvedValue({
         contentType: 'image/png',
@@ -579,6 +917,7 @@ describe('FilesService', () => {
           'req-19',
         ),
       ).rejects.toBeInstanceOf(ConflictException);
+      expect(minioService.deleteObject).not.toHaveBeenCalled();
     });
   });
 

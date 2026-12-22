@@ -15,6 +15,57 @@ import { UpdateUserDto } from './dto/update-user.dto';
 
 const BCRYPT_SALT_ROUNDS = 10;
 
+const TARGET_SCOPE_SELECT = {
+  managedBuildings: {
+    select: {
+      building: {
+        select: { ownerId: true },
+      },
+    },
+  },
+  tenantContracts: {
+    select: {
+      room: {
+        select: {
+          building: {
+            select: {
+              ownerId: true,
+              managers: { select: { managerId: true } },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+const USER_WITH_SCOPE_SELECT = {
+  ...SAFE_USER_SELECT,
+  ...TARGET_SCOPE_SELECT,
+} as const;
+
+const TARGET_ACCESS_SELECT = {
+  id: true,
+  role: true,
+  isActive: true,
+  ...TARGET_SCOPE_SELECT,
+} as const;
+
+interface TargetScopeRecord {
+  role: UserRole;
+  managedBuildings: Array<{
+    building: { ownerId: string };
+  }>;
+  tenantContracts: Array<{
+    room: {
+      building: {
+        ownerId: string;
+        managers: Array<{ managerId: string }>;
+      };
+    };
+  }>;
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -54,7 +105,7 @@ export class UsersService {
   ): Promise<AuthenticatedUser> {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: SAFE_USER_SELECT,
+      select: USER_WITH_SCOPE_SELECT,
     });
 
     if (!user) {
@@ -78,6 +129,27 @@ export class UsersService {
     }
 
     if (
+      actor.role === UserRole.MANAGER &&
+      !this.canManagerAccessTenant(user.tenantContracts, actor.id)
+    ) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'users.read',
+        resource: `users/${id}`,
+        requestId,
+        status: 'DENIED',
+        metadata: {
+          actorRole: actor.role,
+          targetRole: user.role,
+          reason: 'manager_tenant_out_of_scope',
+        },
+      });
+      throw new ForbiddenException(
+        'MANAGER cannot access a TENANT with contracts outside managed buildings',
+      );
+    }
+
+    if (
       actor.role === UserRole.OWNER &&
       user.role === UserRole.OWNER &&
       user.id !== actor.id
@@ -97,7 +169,16 @@ export class UsersService {
       throw new ForbiddenException('Cannot access another OWNER account');
     }
 
-    return user;
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      phone: user.phone,
+      telegramChatId: user.telegramChatId,
+      role: user.role,
+      isActive: user.isActive,
+      createdAt: user.createdAt,
+    };
   }
 
   async create(
@@ -213,7 +294,7 @@ export class UsersService {
   ): Promise<AuthenticatedUser> {
     const target = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, role: true, isActive: true },
+      select: TARGET_ACCESS_SELECT,
     });
 
     if (!target) {
@@ -237,6 +318,27 @@ export class UsersService {
     }
 
     if (
+      actor.role === UserRole.MANAGER &&
+      !this.canManagerAccessTenant(target.tenantContracts, actor.id)
+    ) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'users.update',
+        resource: `users/${id}`,
+        requestId,
+        status: 'DENIED',
+        metadata: {
+          actorRole: actor.role,
+          targetRole: target.role,
+          reason: 'manager_tenant_out_of_scope',
+        },
+      });
+      throw new ForbiddenException(
+        'MANAGER cannot modify a TENANT with contracts outside managed buildings',
+      );
+    }
+
+    if (
       actor.role === UserRole.OWNER &&
       target.role === UserRole.OWNER &&
       target.id !== actor.id
@@ -254,6 +356,27 @@ export class UsersService {
         },
       });
       throw new ForbiddenException('Cannot modify another OWNER account');
+    }
+
+    if (
+      actor.role === UserRole.OWNER &&
+      this.isExclusivelyAttachedToOtherOwner(target, actor.id)
+    ) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'users.update',
+        resource: `users/${id}`,
+        requestId,
+        status: 'DENIED',
+        metadata: {
+          actorRole: actor.role,
+          targetRole: target.role,
+          reason: 'user_belongs_to_other_owner',
+        },
+      });
+      throw new ForbiddenException(
+        'Cannot modify a user attached exclusively to another OWNER',
+      );
     }
 
     if (target.id === actor.id && dto.isActive === false) {
@@ -325,7 +448,7 @@ export class UsersService {
   ): Promise<AuthenticatedUser> {
     const target = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, role: true, isActive: true },
+      select: TARGET_ACCESS_SELECT,
     });
 
     if (!target) {
@@ -380,6 +503,48 @@ export class UsersService {
       throw new ForbiddenException('MANAGER can only delete TENANT accounts');
     }
 
+    if (
+      actor.role === UserRole.MANAGER &&
+      !this.canManagerAccessTenant(target.tenantContracts, actor.id)
+    ) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'users.delete',
+        resource: `users/${id}`,
+        requestId,
+        status: 'DENIED',
+        metadata: {
+          actorRole: actor.role,
+          targetRole: target.role,
+          reason: 'manager_tenant_out_of_scope',
+        },
+      });
+      throw new ForbiddenException(
+        'MANAGER cannot delete a TENANT with contracts outside managed buildings',
+      );
+    }
+
+    if (
+      actor.role === UserRole.OWNER &&
+      this.isExclusivelyAttachedToOtherOwner(target, actor.id)
+    ) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'users.delete',
+        resource: `users/${id}`,
+        requestId,
+        status: 'DENIED',
+        metadata: {
+          actorRole: actor.role,
+          targetRole: target.role,
+          reason: 'user_belongs_to_other_owner',
+        },
+      });
+      throw new ForbiddenException(
+        'Cannot delete a user attached exclusively to another OWNER',
+      );
+    }
+
     const deactivatedUser = await this.prisma.user.update({
       where: { id },
       data: { isActive: false },
@@ -400,6 +565,46 @@ export class UsersService {
     });
 
     return deactivatedUser;
+  }
+
+  private canManagerAccessTenant(
+    tenantContracts: TargetScopeRecord['tenantContracts'],
+    managerId: string,
+  ): boolean {
+    if (tenantContracts.length === 0) {
+      return true;
+    }
+
+    return tenantContracts.every((contract) =>
+      contract.room.building.managers.some(
+        (entry) => entry.managerId === managerId,
+      ),
+    );
+  }
+
+  private isExclusivelyAttachedToOtherOwner(
+    target: TargetScopeRecord,
+    ownerId: string,
+  ): boolean {
+    if (target.role === UserRole.MANAGER) {
+      return (
+        target.managedBuildings.length > 0 &&
+        target.managedBuildings.every(
+          (entry) => entry.building.ownerId !== ownerId,
+        )
+      );
+    }
+
+    if (target.role === UserRole.TENANT) {
+      return (
+        target.tenantContracts.length > 0 &&
+        target.tenantContracts.every(
+          (contract) => contract.room.building.ownerId !== ownerId,
+        )
+      );
+    }
+
+    return false;
   }
 
   private normalizeOptionalString(

@@ -71,6 +71,33 @@ describe('UsersService', () => {
     createdAt,
   };
 
+  const ownBuildingRef = {
+    ownerId: ownerActor.id,
+    managers: [{ managerId: managerActor.id }],
+  };
+
+  const otherBuildingRef = {
+    ownerId: otherOwner.id,
+    managers: [{ managerId: 'manager-2' }],
+  };
+
+  const withScope = <T extends object>(
+    user: T,
+    managedBuildings: Array<{ building: { ownerId: string } }> = [],
+    tenantContracts: Array<{
+      room: {
+        building: {
+          ownerId: string;
+          managers: Array<{ managerId: string }>;
+        };
+      };
+    }> = [],
+  ) => ({
+    ...user,
+    managedBuildings,
+    tenantContracts,
+  });
+
   beforeEach(() => {
     prisma = {
       user: {
@@ -137,16 +164,56 @@ describe('UsersService', () => {
   });
 
   describe('findOne', () => {
-    it('should allow MANAGER to view TENANT', async () => {
-      prisma.user.findUnique.mockResolvedValue(tenantUser);
+    it('should allow MANAGER to view TENANT without contracts', async () => {
+      prisma.user.findUnique.mockResolvedValue(withScope(tenantUser));
 
       const result = await service.findOne(tenantUser.id, managerActor, 'req-1');
 
       expect(result).toEqual(tenantUser);
+      expect('tenantContracts' in result).toBe(false);
+      expect('managedBuildings' in result).toBe(false);
+      expect('passwordHash' in result).toBe(false);
+    });
+
+    it('should allow MANAGER to view TENANT with contracts only in managed buildings', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(tenantUser, [], [{ room: { building: ownBuildingRef } }]),
+      );
+
+      const result = await service.findOne(tenantUser.id, managerActor, 'req-1b');
+
+      expect(result).toEqual(tenantUser);
+    });
+
+    it('should forbid MANAGER from viewing TENANT with contract in unmanaged building', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(tenantUser, [], [{ room: { building: otherBuildingRef } }]),
+      );
+
+      await expect(
+        service.findOne(tenantUser.id, managerActor, 'req-1c'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('should forbid MANAGER from viewing TENANT with mixed managed and unmanaged contracts', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          tenantUser,
+          [],
+          [
+            { room: { building: ownBuildingRef } },
+            { room: { building: otherBuildingRef } },
+          ],
+        ),
+      );
+
+      await expect(
+        service.findOne(tenantUser.id, managerActor, 'req-1d'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('should forbid MANAGER from viewing OWNER', async () => {
-      prisma.user.findUnique.mockResolvedValue(ownerActor);
+      prisma.user.findUnique.mockResolvedValue(withScope(ownerActor));
 
       await expect(
         service.findOne(ownerActor.id, managerActor, 'req-2'),
@@ -154,10 +221,12 @@ describe('UsersService', () => {
     });
 
     it('should forbid MANAGER from viewing another MANAGER', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        ...managerActor,
-        id: 'manager-2',
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          ...managerActor,
+          id: 'manager-2',
+        }),
+      );
 
       await expect(
         service.findOne('manager-2', managerActor, 'req-3'),
@@ -165,7 +234,7 @@ describe('UsersService', () => {
     });
 
     it('should forbid OWNER from viewing another OWNER', async () => {
-      prisma.user.findUnique.mockResolvedValue(otherOwner);
+      prisma.user.findUnique.mockResolvedValue(withScope(otherOwner));
 
       await expect(
         service.findOne(otherOwner.id, ownerActor, 'req-4'),
@@ -311,11 +380,17 @@ describe('UsersService', () => {
         ...tenantUser,
         telegramChatId: '999888777',
       };
-      prisma.user.findUnique.mockResolvedValue({
-        id: tenantUser.id,
-        role: UserRole.TENANT,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: ownBuildingRef } }],
+        ),
+      );
       mockedBcryptHash.mockResolvedValue('new-hash');
       prisma.user.update.mockResolvedValue(updated);
 
@@ -346,23 +421,91 @@ describe('UsersService', () => {
     });
 
     it('should forbid OWNER from updating another OWNER', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: otherOwner.id,
-        role: UserRole.OWNER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: otherOwner.id,
+          role: UserRole.OWNER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.update(otherOwner.id, { fullName: 'Nope' }, ownerActor, 'req-13'),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
+    it('should forbid OWNER from updating MANAGER attached exclusively to another OWNER', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: 'manager-2',
+            role: UserRole.MANAGER,
+            isActive: true,
+          },
+          [{ building: { ownerId: otherOwner.id } }],
+        ),
+      );
+
+      await expect(
+        service.update('manager-2', { fullName: 'Nope' }, ownerActor, 'req-13b'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('should allow OWNER to update MANAGER shared between own and another OWNER building', async () => {
+      const updated = { ...managerActor, fullName: 'Shared Manager' };
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: managerActor.id,
+            role: UserRole.MANAGER,
+            isActive: true,
+          },
+          [
+            { building: { ownerId: ownerActor.id } },
+            { building: { ownerId: otherOwner.id } },
+          ],
+        ),
+      );
+      prisma.user.update.mockResolvedValue(updated);
+
+      const result = await service.update(
+        managerActor.id,
+        { fullName: 'Shared Manager' },
+        ownerActor,
+        'req-13c',
+      );
+
+      expect(result).toEqual(updated);
+    });
+
+    it('should forbid OWNER from updating TENANT attached exclusively to another OWNER', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: otherBuildingRef } }],
+        ),
+      );
+
+      await expect(
+        service.update(tenantUser.id, { phone: '0911111111' }, ownerActor, 'req-13d'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
     it('should forbid OWNER from deactivating self', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: ownerActor.id,
-        role: UserRole.OWNER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: ownerActor.id,
+          role: UserRole.OWNER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.update(ownerActor.id, { isActive: false }, ownerActor, 'req-14'),
@@ -370,45 +513,99 @@ describe('UsersService', () => {
     });
 
     it('should forbid MANAGER from updating OWNER or MANAGER', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: ownerActor.id,
-        role: UserRole.OWNER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: ownerActor.id,
+          role: UserRole.OWNER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.update(ownerActor.id, { fullName: 'Nope' }, managerActor, 'req-15'),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
-    it('should allow MANAGER to update TENANT', async () => {
+    it('should allow MANAGER to update TENANT in managed building or without contracts', async () => {
       const updated = { ...tenantUser, phone: '0911111111' };
-      prisma.user.findUnique.mockResolvedValue({
-        id: tenantUser.id,
-        role: UserRole.TENANT,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValueOnce(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: ownBuildingRef } }],
+        ),
+      );
       prisma.user.update.mockResolvedValue(updated);
 
-      const result = await service.update(
-        tenantUser.id,
-        { phone: '0911111111' },
-        managerActor,
-        'req-16',
+      await expect(
+        service.update(
+          tenantUser.id,
+          { phone: '0911111111' },
+          managerActor,
+          'req-16',
+        ),
+      ).resolves.toEqual(updated);
+
+      prisma.user.findUnique.mockResolvedValueOnce(
+        withScope({
+          id: tenantUser.id,
+          role: UserRole.TENANT,
+          isActive: true,
+        }),
+      );
+      await expect(
+        service.update(
+          tenantUser.id,
+          { phone: '0911111111' },
+          managerActor,
+          'req-16b',
+        ),
+      ).resolves.toEqual(updated);
+    });
+
+    it('should forbid MANAGER from updating or changing password of TENANT in unmanaged building', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: otherBuildingRef } }],
+        ),
       );
 
-      expect(result).toEqual(updated);
+      await expect(
+        service.update(
+          tenantUser.id,
+          { password: 'NewPassword123!' },
+          managerActor,
+          'req-16c',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mockedBcryptHash).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 
   describe('remove', () => {
     it('should allow OWNER to deactivate a MANAGER', async () => {
       const deactivated = { ...managerActor, isActive: false };
-      prisma.user.findUnique.mockResolvedValue({
-        id: managerActor.id,
-        role: UserRole.MANAGER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: managerActor.id,
+            role: UserRole.MANAGER,
+            isActive: true,
+          },
+          [{ building: { ownerId: ownerActor.id } }],
+        ),
+      );
       prisma.user.update.mockResolvedValue(deactivated);
 
       const result = await service.remove(managerActor.id, ownerActor, 'req-17');
@@ -434,12 +631,46 @@ describe('UsersService', () => {
       });
     });
 
+    it('should forbid OWNER from deleting MANAGER or TENANT attached exclusively to another OWNER', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(
+        withScope(
+          {
+            id: 'manager-2',
+            role: UserRole.MANAGER,
+            isActive: true,
+          },
+          [{ building: { ownerId: otherOwner.id } }],
+        ),
+      );
+      await expect(
+        service.remove('manager-2', ownerActor, 'req-17b'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      prisma.user.findUnique.mockResolvedValueOnce(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: otherBuildingRef } }],
+        ),
+      );
+      await expect(
+        service.remove(tenantUser.id, ownerActor, 'req-17c'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
     it('should forbid OWNER from deleting self', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: ownerActor.id,
-        role: UserRole.OWNER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: ownerActor.id,
+          role: UserRole.OWNER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.remove(ownerActor.id, ownerActor, 'req-18'),
@@ -448,11 +679,13 @@ describe('UsersService', () => {
     });
 
     it('should forbid OWNER from deleting another OWNER', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: otherOwner.id,
-        role: UserRole.OWNER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: otherOwner.id,
+          role: UserRole.OWNER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.remove(otherOwner.id, ownerActor, 'req-19'),
@@ -460,11 +693,13 @@ describe('UsersService', () => {
     });
 
     it('should forbid MANAGER from deleting OWNER', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: ownerActor.id,
-        role: UserRole.OWNER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: ownerActor.id,
+          role: UserRole.OWNER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.remove(ownerActor.id, managerActor, 'req-20'),
@@ -472,29 +707,66 @@ describe('UsersService', () => {
     });
 
     it('should forbid MANAGER from deleting another MANAGER', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 'manager-2',
-        role: UserRole.MANAGER,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValue(
+        withScope({
+          id: 'manager-2',
+          role: UserRole.MANAGER,
+          isActive: true,
+        }),
+      );
 
       await expect(
         service.remove('manager-2', managerActor, 'req-21'),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
-    it('should allow MANAGER to deactivate a TENANT', async () => {
+    it('should allow MANAGER to deactivate a TENANT in managed building or without contracts', async () => {
       const deactivated = { ...tenantUser, isActive: false };
-      prisma.user.findUnique.mockResolvedValue({
-        id: tenantUser.id,
-        role: UserRole.TENANT,
-        isActive: true,
-      });
+      prisma.user.findUnique.mockResolvedValueOnce(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: ownBuildingRef } }],
+        ),
+      );
       prisma.user.update.mockResolvedValue(deactivated);
 
       const result = await service.remove(tenantUser.id, managerActor, 'req-22');
-
       expect(result.isActive).toBe(false);
+
+      prisma.user.findUnique.mockResolvedValueOnce(
+        withScope({
+          id: tenantUser.id,
+          role: UserRole.TENANT,
+          isActive: true,
+        }),
+      );
+      await expect(
+        service.remove(tenantUser.id, managerActor, 'req-22b'),
+      ).resolves.toMatchObject({ isActive: false });
+    });
+
+    it('should forbid MANAGER from deleting TENANT with contracts outside managed buildings', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        withScope(
+          {
+            id: tenantUser.id,
+            role: UserRole.TENANT,
+            isActive: true,
+          },
+          [],
+          [{ room: { building: otherBuildingRef } }],
+        ),
+      );
+
+      await expect(
+        service.remove(tenantUser.id, managerActor, 'req-23'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
   });
 });
