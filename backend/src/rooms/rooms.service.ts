@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -78,6 +79,24 @@ export class RoomsService {
       requestId,
       'rooms.create',
     );
+
+    if (dto.status === RoomStatus.OCCUPIED) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'rooms.create',
+        resource: `buildings/${dto.buildingId}/rooms`,
+        requestId,
+        status: 'FAILURE',
+        metadata: {
+          buildingId: dto.buildingId,
+          requestedStatus: dto.status,
+          reason: 'cannot_create_occupied_room',
+        },
+      });
+      throw new BadRequestException(
+        'Cannot create a room with status OCCUPIED; create an ACTIVE contract instead',
+      );
+    }
 
     const normalizedCode = dto.code.trim();
 
@@ -341,6 +360,53 @@ export class RoomsService {
       data.baseRent = dto.baseRent;
     }
     if (dto.status !== undefined) {
+      const activeContract = await this.prisma.contract.findFirst({
+        where: {
+          roomId: id,
+          status: ContractStatus.ACTIVE,
+        },
+        select: { id: true },
+      });
+
+      if (activeContract && dto.status !== RoomStatus.OCCUPIED) {
+        this.auditLogger.log({
+          userId: actor.id,
+          action: 'rooms.update',
+          resource: `rooms/${id}`,
+          requestId,
+          status: 'FAILURE',
+          metadata: {
+            buildingId: existing.buildingId,
+            currentStatus: existing.status,
+            requestedStatus: dto.status,
+            activeContractId: activeContract.id,
+            reason: 'room_has_active_contract',
+          },
+        });
+        throw new ConflictException(
+          'Cannot change room status while an ACTIVE contract exists; terminate the contract first',
+        );
+      }
+
+      if (!activeContract && dto.status === RoomStatus.OCCUPIED) {
+        this.auditLogger.log({
+          userId: actor.id,
+          action: 'rooms.update',
+          resource: `rooms/${id}`,
+          requestId,
+          status: 'FAILURE',
+          metadata: {
+            buildingId: existing.buildingId,
+            currentStatus: existing.status,
+            requestedStatus: dto.status,
+            reason: 'no_active_contract_for_occupied_status',
+          },
+        });
+        throw new ConflictException(
+          'Cannot set room status to OCCUPIED without an ACTIVE contract; create a lease contract instead',
+        );
+      }
+
       data.status = dto.status;
     }
 
@@ -491,7 +557,7 @@ export class RoomsService {
     actor: AuthenticatedUser,
     requestId: string,
     action: string,
-  ): Promise<{ id: string; buildingId: string; code: string }> {
+  ): Promise<{ id: string; buildingId: string; code: string; status: RoomStatus }> {
     const room = await this.prisma.room.findUnique({
       where: { id },
       select: ROOM_WITH_ACCESS_SELECT,
@@ -521,6 +587,7 @@ export class RoomsService {
       id: room.id,
       buildingId: room.buildingId,
       code: room.code,
+      status: room.status,
     };
   }
 

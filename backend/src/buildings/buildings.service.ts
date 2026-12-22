@@ -227,6 +227,24 @@ export class BuildingsService {
   ): Promise<DeleteBuildingResponse> {
     await this.assertBuildingOwner(id, actor, requestId, 'buildings.delete');
 
+    const roomCount = await this.prisma.room.count({
+      where: { buildingId: id },
+    });
+
+    if (roomCount > 0) {
+      this.auditLogger.log({
+        userId: actor.id,
+        action: 'buildings.delete',
+        resource: `buildings/${id}`,
+        requestId,
+        status: 'FAILURE',
+        metadata: { roomCount, reason: 'building_has_rooms' },
+      });
+      throw new ConflictException(
+        `Cannot delete building while it still has ${roomCount} room(s); delete all rooms first`,
+      );
+    }
+
     try {
       await this.prisma.building.delete({
         where: { id },

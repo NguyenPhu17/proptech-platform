@@ -1,12 +1,15 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { ContractStatus, Prisma, RoomStatus, UserRole } from '@prisma/client';
+import { validate } from 'class-validator';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { AuditLoggerService } from '../common/logger/audit-logger.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateRoomDto } from './dto/create-room.dto';
 import { RoomsService } from './rooms.service';
 
 describe('RoomsService', () => {
@@ -21,6 +24,9 @@ describe('RoomsService', () => {
       findUnique: jest.Mock;
       update: jest.Mock;
       delete: jest.Mock;
+    };
+    contract: {
+      findFirst: jest.Mock;
     };
   };
   let auditLogger: { log: jest.Mock };
@@ -102,6 +108,9 @@ describe('RoomsService', () => {
         findUnique: jest.fn(),
         update: jest.fn(),
         delete: jest.fn(),
+      },
+      contract: {
+        findFirst: jest.fn(),
       },
     };
     auditLogger = {
@@ -342,6 +351,71 @@ describe('RoomsService', () => {
         }),
       );
     });
+    it('should throw BadRequestException and log FAILURE when creating a room with OCCUPIED status', async () => {
+      prisma.building.findUnique.mockResolvedValue(ownedBuilding);
+
+      await expect(
+        service.create(
+          {
+            buildingId,
+            code: 'P101',
+            floor: 1,
+            areaSqm: 25,
+            baseRent: 4500000,
+            status: RoomStatus.OCCUPIED,
+          },
+          ownerActor,
+          'req-8b',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prisma.room.findUnique).not.toHaveBeenCalled();
+      expect(prisma.room.create).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerActor.id,
+          action: 'rooms.create',
+          resource: `buildings/${buildingId}/rooms`,
+          requestId: 'req-8b',
+          status: 'FAILURE',
+          metadata: expect.objectContaining({
+            buildingId,
+            requestedStatus: RoomStatus.OCCUPIED,
+            reason: 'cannot_create_occupied_room',
+          }),
+        }),
+      );
+    });
+
+    it('should reject OCCUPIED status in CreateRoomDto validation', async () => {
+      const dto = Object.assign(new CreateRoomDto(), {
+        buildingId: '11111111-1111-4111-8111-111111111111',
+        code: 'P101',
+        floor: 1,
+        areaSqm: 25,
+        baseRent: 4500000,
+        status: RoomStatus.OCCUPIED,
+      });
+
+      const errors = await validate(dto);
+      expect(errors.map((err) => err.property)).toEqual(['status']);
+    });
+
+    it('should accept VACANT and MAINTENANCE statuses in CreateRoomDto validation', async () => {
+      for (const status of [RoomStatus.VACANT, RoomStatus.MAINTENANCE]) {
+        const dto = Object.assign(new CreateRoomDto(), {
+          buildingId: '11111111-1111-4111-8111-111111111111',
+          code: 'P101',
+          floor: 1,
+          areaSqm: 25,
+          baseRent: 4500000,
+          status,
+        });
+
+        const errors = await validate(dto);
+        expect(errors).toHaveLength(0);
+      }
+    });
   });
 
   describe('findAll', () => {
@@ -575,6 +649,7 @@ describe('RoomsService', () => {
           building: ownedBuilding,
         })
         .mockResolvedValueOnce(null);
+      prisma.contract.findFirst.mockResolvedValue(null);
       prisma.room.update.mockResolvedValue(updated);
 
       const result = await service.update(
@@ -668,6 +743,157 @@ describe('RoomsService', () => {
         service.update(roomId, { floor: 2 }, tenantActor, 'req-24'),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(prisma.room.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('should reject changing status to VACANT when room has an ACTIVE contract', async () => {
+      prisma.room.findUnique.mockResolvedValueOnce({
+        ...sampleRoom,
+        status: RoomStatus.OCCUPIED,
+        building: ownedBuilding,
+      });
+      prisma.contract.findFirst.mockResolvedValue({ id: 'contract-active-1' });
+
+      await expect(
+        service.update(
+          roomId,
+          { status: RoomStatus.VACANT },
+          ownerActor,
+          'req-24a',
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prisma.room.update).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerActor.id,
+          action: 'rooms.update',
+          resource: `rooms/${roomId}`,
+          requestId: 'req-24a',
+          status: 'FAILURE',
+          metadata: expect.objectContaining({
+            currentStatus: RoomStatus.OCCUPIED,
+            requestedStatus: RoomStatus.VACANT,
+            activeContractId: 'contract-active-1',
+            reason: 'room_has_active_contract',
+          }),
+        }),
+      );
+    });
+
+    it('should reject changing status to MAINTENANCE when room has an ACTIVE contract', async () => {
+      prisma.room.findUnique.mockResolvedValueOnce({
+        ...sampleRoom,
+        status: RoomStatus.OCCUPIED,
+        building: ownedBuilding,
+      });
+      prisma.contract.findFirst.mockResolvedValue({ id: 'contract-active-1' });
+
+      await expect(
+        service.update(
+          roomId,
+          { status: RoomStatus.MAINTENANCE },
+          managerActor,
+          'req-24b',
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prisma.room.update).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: managerActor.id,
+          action: 'rooms.update',
+          resource: `rooms/${roomId}`,
+          requestId: 'req-24b',
+          status: 'FAILURE',
+          metadata: expect.objectContaining({
+            requestedStatus: RoomStatus.MAINTENANCE,
+            reason: 'room_has_active_contract',
+          }),
+        }),
+      );
+    });
+
+    it('should reject changing status to OCCUPIED when room has no ACTIVE contract', async () => {
+      prisma.room.findUnique.mockResolvedValueOnce({
+        ...sampleRoom,
+        status: RoomStatus.VACANT,
+        building: ownedBuilding,
+      });
+      prisma.contract.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.update(
+          roomId,
+          { status: RoomStatus.OCCUPIED },
+          ownerActor,
+          'req-24c',
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prisma.room.update).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: ownerActor.id,
+          action: 'rooms.update',
+          resource: `rooms/${roomId}`,
+          requestId: 'req-24c',
+          status: 'FAILURE',
+          metadata: expect.objectContaining({
+            currentStatus: RoomStatus.VACANT,
+            requestedStatus: RoomStatus.OCCUPIED,
+            reason: 'no_active_contract_for_occupied_status',
+          }),
+        }),
+      );
+    });
+
+    it('should allow keeping status OCCUPIED when room has an ACTIVE contract', async () => {
+      const occupiedRoom = {
+        ...sampleRoom,
+        status: RoomStatus.OCCUPIED,
+        baseRent: new Prisma.Decimal('4800000.00'),
+      };
+      prisma.room.findUnique.mockResolvedValueOnce({
+        ...sampleRoom,
+        status: RoomStatus.OCCUPIED,
+        building: ownedBuilding,
+      });
+      prisma.contract.findFirst.mockResolvedValue({ id: 'contract-active-1' });
+      prisma.room.update.mockResolvedValue(occupiedRoom);
+
+      const result = await service.update(
+        roomId,
+        { baseRent: 4800000, status: RoomStatus.OCCUPIED },
+        ownerActor,
+        'req-24d',
+      );
+
+      expect(result).toEqual(occupiedRoom);
+      expect(prisma.room.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: roomId },
+          data: { baseRent: 4800000, status: RoomStatus.OCCUPIED },
+        }),
+      );
+    });
+
+    it('should skip active contract check when status is not provided', async () => {
+      const updated = { ...sampleRoom, floor: 3 };
+      prisma.room.findUnique.mockResolvedValueOnce({
+        ...sampleRoom,
+        building: ownedBuilding,
+      });
+      prisma.room.update.mockResolvedValue(updated);
+
+      const result = await service.update(
+        roomId,
+        { floor: 3 },
+        ownerActor,
+        'req-24e',
+      );
+
+      expect(result).toEqual(updated);
+      expect(prisma.contract.findFirst).not.toHaveBeenCalled();
     });
   });
 

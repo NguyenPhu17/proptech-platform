@@ -1,7 +1,7 @@
 import { RoomStatus } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import {
-  IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -16,6 +16,10 @@ import {
 
 const MAX_AREA_SQM = 999999.99;
 const MAX_BASE_RENT = 999999999999.99;
+const ALLOWED_CREATE_ROOM_STATUSES: readonly RoomStatus[] = [
+  RoomStatus.VACANT,
+  RoomStatus.MAINTENANCE,
+];
 
 export class CreateRoomDto {
   @IsUUID()
@@ -43,6 +47,9 @@ export class CreateRoomDto {
   baseRent!: number;
 
   @IsOptional()
-  @IsEnum(RoomStatus)
+  @IsIn(ALLOWED_CREATE_ROOM_STATUSES, {
+    message:
+      'status must be VACANT or MAINTENANCE; OCCUPIED is only set when creating an ACTIVE contract',
+  })
   status?: RoomStatus;
 }

@@ -28,6 +28,9 @@ describe('BuildingsService', () => {
       create: jest.Mock;
       delete: jest.Mock;
     };
+    room: {
+      count: jest.Mock;
+    };
   };
   let auditLogger: { log: jest.Mock };
 
@@ -98,6 +101,9 @@ describe('BuildingsService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
         delete: jest.fn(),
+      },
+      room: {
+        count: jest.fn(),
       },
     };
     auditLogger = {
@@ -347,11 +353,12 @@ describe('BuildingsService', () => {
   });
 
   describe('remove', () => {
-    it('should allow owning OWNER to delete building and emit SUCCESS audit log', async () => {
+    it('should allow owning OWNER to delete empty building and emit SUCCESS audit log', async () => {
       prisma.building.findUnique.mockResolvedValue({
         id: sampleBuilding.id,
         ownerId: ownerActor.id,
       });
+      prisma.room.count.mockResolvedValue(0);
       prisma.building.delete.mockResolvedValue(sampleBuilding);
 
       const result = await service.remove(
@@ -360,6 +367,9 @@ describe('BuildingsService', () => {
         'req-11',
       );
 
+      expect(prisma.room.count).toHaveBeenCalledWith({
+        where: { buildingId: sampleBuilding.id },
+      });
       expect(result).toEqual({ id: sampleBuilding.id, deleted: true });
       expect(auditLogger.log).toHaveBeenCalledWith({
         userId: ownerActor.id,
@@ -367,6 +377,28 @@ describe('BuildingsService', () => {
         resource: `buildings/${sampleBuilding.id}`,
         requestId: 'req-11',
         status: 'SUCCESS',
+      });
+    });
+
+    it('should throw ConflictException and log FAILURE when building still has rooms', async () => {
+      prisma.building.findUnique.mockResolvedValue({
+        id: sampleBuilding.id,
+        ownerId: ownerActor.id,
+      });
+      prisma.room.count.mockResolvedValue(3);
+
+      await expect(
+        service.remove(sampleBuilding.id, ownerActor, 'req-11b'),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prisma.building.delete).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith({
+        userId: ownerActor.id,
+        action: 'buildings.delete',
+        resource: `buildings/${sampleBuilding.id}`,
+        requestId: 'req-11b',
+        status: 'FAILURE',
+        metadata: { roomCount: 3, reason: 'building_has_rooms' },
       });
     });
 
@@ -382,6 +414,7 @@ describe('BuildingsService', () => {
         id: sampleBuilding.id,
         ownerId: ownerActor.id,
       });
+      prisma.room.count.mockResolvedValue(0);
       prisma.building.delete.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('FK constraint', {
           code: 'P2003',

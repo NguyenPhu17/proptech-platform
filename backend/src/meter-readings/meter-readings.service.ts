@@ -359,18 +359,55 @@ export class MeterReadingsService {
           actor,
           requestId,
           'meter_readings.list',
+          query.billingMonth,
         );
       }
-      where.room = {
-        ...(query.buildingId !== undefined
-          ? { buildingId: query.buildingId }
-          : {}),
-        contracts: {
-          some: {
-            tenantId: actor.id,
-          },
+
+      const tenantContracts = await this.prisma.contract.findMany({
+        where: {
+          tenantId: actor.id,
+          ...(query.roomId !== undefined ? { roomId: query.roomId } : {}),
+          ...(query.buildingId !== undefined
+            ? { room: { buildingId: query.buildingId } }
+            : {}),
         },
-      };
+        select: {
+          roomId: true,
+          startDate: true,
+          endDate: true,
+          status: true,
+        },
+      });
+
+      const requestedBillingMonth = query.billingMonth;
+      const matchingContracts =
+        requestedBillingMonth !== undefined
+          ? tenantContracts.filter((contract) =>
+              this.isBillingMonthWithinContract(
+                requestedBillingMonth,
+                contract,
+              ),
+            )
+          : tenantContracts;
+
+      if (matchingContracts.length === 0) {
+        return [];
+      }
+
+      if (query.buildingId !== undefined) {
+        where.room = { buildingId: query.buildingId };
+      }
+
+      where.OR = matchingContracts.map((contract) => ({
+        roomId: contract.roomId,
+        billingMonth:
+          query.billingMonth !== undefined
+            ? query.billingMonth
+            : {
+                gte: this.formatYearMonthUtc(contract.startDate),
+                lte: this.formatYearMonthUtc(contract.endDate),
+              },
+      }));
     } else {
       this.auditLogger.log({
         userId: actor.id,
@@ -408,7 +445,12 @@ export class MeterReadingsService {
               where: {
                 tenantId: actor.id,
               },
-              select: { id: true },
+              select: {
+                id: true,
+                startDate: true,
+                endDate: true,
+                status: true,
+              },
             },
           },
         },
@@ -421,7 +463,10 @@ export class MeterReadingsService {
 
     const canAccess =
       this.hasBuildingAccess(reading.room.building, actor) ||
-      (actor.role === UserRole.TENANT && reading.room.contracts.length > 0);
+      (actor.role === UserRole.TENANT &&
+        reading.room.contracts.some((contract) =>
+          this.isBillingMonthWithinContract(reading.billingMonth, contract),
+        ));
 
     if (!canAccess) {
       this.auditLogger.log({
@@ -434,6 +479,7 @@ export class MeterReadingsService {
           actorRole: actor.role,
           buildingId: reading.room.buildingId,
           roomId: reading.roomId,
+          billingMonth: reading.billingMonth,
           reason: 'meter_reading_access_denied',
         },
       });
@@ -527,7 +573,13 @@ export class MeterReadingsService {
     actor: AuthenticatedUser,
     requestId: string,
     action: string,
+    billingMonth?: string,
   ): Promise<void> {
+    const monthBounds =
+      billingMonth !== undefined
+        ? this.getBillingMonthBounds(billingMonth)
+        : undefined;
+
     const room = await this.prisma.room.findUnique({
       where: { id: roomId },
       select: {
@@ -547,8 +599,19 @@ export class MeterReadingsService {
         contracts: {
           where: {
             tenantId: actor.id,
+            ...(monthBounds !== undefined
+              ? {
+                  startDate: { lte: monthBounds.monthEnd },
+                  endDate: { gte: monthBounds.monthStart },
+                }
+              : {}),
           },
-          select: { id: true },
+          select: {
+            id: true,
+            startDate: true,
+            endDate: true,
+            status: true,
+          },
         },
       },
     });
@@ -557,9 +620,16 @@ export class MeterReadingsService {
       throw new NotFoundException('Room not found');
     }
 
+    const hasTenantAccess =
+      actor.role === UserRole.TENANT &&
+      (billingMonth !== undefined
+        ? room.contracts.some((contract) =>
+            this.isBillingMonthWithinContract(billingMonth, contract),
+          )
+        : room.contracts.length > 0);
+
     const canAccess =
-      this.hasBuildingAccess(room.building, actor) ||
-      (actor.role === UserRole.TENANT && room.contracts.length > 0);
+      this.hasBuildingAccess(room.building, actor) || hasTenantAccess;
 
     if (!canAccess) {
       this.auditLogger.log({
@@ -572,11 +642,49 @@ export class MeterReadingsService {
           actorRole: actor.role,
           buildingId: room.buildingId,
           roomId,
+          ...(billingMonth !== undefined ? { billingMonth } : {}),
           reason: 'room_access_denied',
         },
       });
       throw new ForbiddenException('You do not have access to this room');
     }
+  }
+
+  private getBillingMonthBounds(billingMonth: string): {
+    monthStart: Date;
+    monthEnd: Date;
+  } {
+    const [yearStr, monthStr] = billingMonth.split('-');
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month, 0));
+    return { monthStart, monthEnd };
+  }
+
+  private isBillingMonthWithinContract(
+    billingMonth: string,
+    contract: { startDate: Date; endDate: Date },
+  ): boolean {
+    const { monthStart, monthEnd } = this.getBillingMonthBounds(billingMonth);
+    const startDateUtc = this.toUtcDateOnly(contract.startDate);
+    const endDateUtc = this.toUtcDateOnly(contract.endDate);
+    return (
+      startDateUtc.getTime() <= monthEnd.getTime() &&
+      endDateUtc.getTime() >= monthStart.getTime()
+    );
+  }
+
+  private formatYearMonthUtc(date: Date): string {
+    const year = date.getUTCFullYear();
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  }
+
+  private toUtcDateOnly(date: Date): Date {
+    return new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+    );
   }
 
   private hasBuildingAccess(

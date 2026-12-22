@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, RoomStatus, UserRole } from '@prisma/client';
+import { ContractStatus, Prisma, RoomStatus, UserRole } from '@prisma/client';
 import { validate } from 'class-validator';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { AuditLoggerService } from '../common/logger/audit-logger.service';
@@ -26,6 +26,9 @@ describe('MeterReadingsService', () => {
       create: jest.Mock;
       findMany: jest.Mock;
       findUnique: jest.Mock;
+    };
+    contract: {
+      findMany: jest.Mock;
     };
   };
   let auditLogger: { log: jest.Mock };
@@ -116,12 +119,28 @@ describe('MeterReadingsService', () => {
     recorder: managerActor,
   };
 
+  const activeContract = {
+    id: 'contract-1',
+    roomId,
+    startDate: new Date('2026-07-01T00:00:00.000Z'),
+    endDate: new Date('2027-06-30T00:00:00.000Z'),
+    status: ContractStatus.ACTIVE,
+  };
+
+  const terminatedContract = {
+    id: 'contract-old',
+    roomId,
+    startDate: new Date('2026-01-01T00:00:00.000Z'),
+    endDate: new Date('2026-06-30T00:00:00.000Z'),
+    status: ContractStatus.TERMINATED,
+  };
+
   const sampleReadingWithAccess = {
     ...sampleReading,
     room: {
       ...roomSummary,
       building: ownedBuilding,
-      contracts: [{ id: 'contract-1' }],
+      contracts: [activeContract],
     },
   };
 
@@ -146,6 +165,9 @@ describe('MeterReadingsService', () => {
         create: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
+      },
+      contract: {
+        findMany: jest.fn(),
       },
     };
     auditLogger = {
@@ -503,42 +525,179 @@ describe('MeterReadingsService', () => {
       );
     });
 
-    it('should scope TENANT results strictly to rooms with the tenant own contracts (current or past)', async () => {
+    it('should scope TENANT results strictly to billingMonth ranges covered by the tenant own contracts', async () => {
+      prisma.contract.findMany.mockResolvedValue([
+        activeContract,
+        terminatedContract,
+      ]);
       prisma.meterReading.findMany.mockResolvedValue([sampleReading]);
 
-      const result = await service.findAll(
-        { billingMonth: '2026-12' },
-        tenantActor,
-        'req-16',
-      );
+      const result = await service.findAll({}, tenantActor, 'req-16');
 
       expect(result).toEqual([sampleReading]);
+      expect(prisma.contract.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: tenantActor.id },
+        }),
+      );
       expect(prisma.meterReading.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
-            billingMonth: '2026-12',
-            room: {
-              contracts: {
-                some: {
-                  tenantId: tenantActor.id,
-                },
+            OR: [
+              {
+                roomId,
+                billingMonth: { gte: '2026-07', lte: '2027-06' },
               },
-            },
+              {
+                roomId,
+                billingMonth: { gte: '2026-01', lte: '2026-06' },
+              },
+            ],
           },
         }),
       );
     });
 
-    it('should allow TENANT to filter by their own rented roomId', async () => {
-      prisma.room.findUnique.mockResolvedValue({
-        ...roomWithBuilding,
-        contracts: [{ id: 'contract-1' }],
-      });
+    it('should filter TENANT query to contracts overlapping requested billingMonth and pass buildingId filter', async () => {
+      prisma.contract.findMany.mockResolvedValue([
+        activeContract,
+        terminatedContract,
+      ]);
       prisma.meterReading.findMany.mockResolvedValue([sampleReading]);
 
-      const result = await service.findAll({ roomId }, tenantActor, 'req-17');
+      const result = await service.findAll(
+        { buildingId, billingMonth: '2026-12' },
+        tenantActor,
+        'req-16b',
+      );
 
       expect(result).toEqual([sampleReading]);
+      expect(prisma.contract.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            tenantId: tenantActor.id,
+            room: { buildingId },
+          },
+        }),
+      );
+      expect(prisma.meterReading.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            billingMonth: '2026-12',
+            room: { buildingId },
+            OR: [{ roomId, billingMonth: '2026-12' }],
+          },
+        }),
+      );
+    });
+
+    it('should return empty array without querying readings when TENANT has no contract covering requested billingMonth', async () => {
+      prisma.contract.findMany.mockResolvedValue([terminatedContract]);
+
+      const result = await service.findAll(
+        { billingMonth: '2026-07' },
+        tenantActor,
+        'req-16c',
+      );
+
+      expect(result).toEqual([]);
+      expect(prisma.meterReading.findMany).not.toHaveBeenCalled();
+    });
+
+    it('should allow TENANT to filter by their own rented roomId within contract period (partial month overlap)', async () => {
+      const midMonthContract = {
+        id: 'contract-mid',
+        roomId,
+        startDate: new Date('2026-12-15T00:00:00.000Z'),
+        endDate: new Date('2026-12-20T00:00:00.000Z'),
+        status: ContractStatus.ACTIVE,
+      };
+      prisma.room.findUnique.mockResolvedValue({
+        ...roomWithBuilding,
+        contracts: [midMonthContract],
+      });
+      prisma.contract.findMany.mockResolvedValue([midMonthContract]);
+      prisma.meterReading.findMany.mockResolvedValue([sampleReading]);
+
+      const result = await service.findAll(
+        { roomId, billingMonth: '2026-12' },
+        tenantActor,
+        'req-17',
+      );
+
+      expect(result).toEqual([sampleReading]);
+      expect(prisma.room.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: roomId },
+          select: expect.objectContaining({
+            contracts: expect.objectContaining({
+              where: {
+                tenantId: tenantActor.id,
+                startDate: { lte: new Date('2026-12-31T00:00:00.000Z') },
+                endDate: { gte: new Date('2026-12-01T00:00:00.000Z') },
+              },
+            }),
+          }),
+        }),
+      );
+    });
+
+    it('should deny former TERMINATED TENANT filtering their old room for a future billingMonth', async () => {
+      prisma.room.findUnique.mockResolvedValue({
+        ...roomWithBuilding,
+        contracts: [terminatedContract],
+      });
+
+      await expect(
+        service.findAll(
+          { roomId, billingMonth: '2026-07' },
+          tenantActor,
+          'req-17b',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(prisma.meterReading.findMany).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: tenantActor.id,
+          action: 'meter_readings.list',
+          resource: `rooms/${roomId}`,
+          status: 'DENIED',
+          metadata: expect.objectContaining({
+            billingMonth: '2026-07',
+            reason: 'room_access_denied',
+          }),
+        }),
+      );
+    });
+
+    it('should deny new TENANT filtering their room for a billingMonth before their contract startDate', async () => {
+      prisma.room.findUnique.mockResolvedValue({
+        ...roomWithBuilding,
+        contracts: [activeContract],
+      });
+
+      await expect(
+        service.findAll(
+          { roomId, billingMonth: '2026-06' },
+          tenantActor,
+          'req-17c',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(prisma.meterReading.findMany).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: tenantActor.id,
+          action: 'meter_readings.list',
+          resource: `rooms/${roomId}`,
+          status: 'DENIED',
+          metadata: expect.objectContaining({
+            billingMonth: '2026-06',
+            reason: 'room_access_denied',
+          }),
+        }),
+      );
     });
 
     it('should deny TENANT filtering by a room they have never rented', async () => {
@@ -616,6 +775,87 @@ describe('MeterReadingsService', () => {
           status: 'DENIED',
         }),
       );
+    });
+
+    it('should deny former TERMINATED TENANT reading a future month outside their contract term', async () => {
+      prisma.meterReading.findUnique.mockResolvedValue({
+        ...sampleReadingWithAccess,
+        billingMonth: '2026-07',
+        room: {
+          ...sampleReadingWithAccess.room,
+          contracts: [terminatedContract],
+        },
+      });
+
+      await expect(
+        service.findOne(readingId, tenantActor, 'req-25b'),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: tenantActor.id,
+          action: 'meter_readings.read',
+          resource: `meter-readings/${readingId}`,
+          status: 'DENIED',
+          metadata: expect.objectContaining({
+            billingMonth: '2026-07',
+            reason: 'meter_reading_access_denied',
+          }),
+        }),
+      );
+    });
+
+    it('should deny new TENANT reading a past month before their contract startDate', async () => {
+      prisma.meterReading.findUnique.mockResolvedValue({
+        ...sampleReadingWithAccess,
+        billingMonth: '2026-06',
+        room: {
+          ...sampleReadingWithAccess.room,
+          contracts: [activeContract],
+        },
+      });
+
+      await expect(
+        service.findOne(readingId, tenantActor, 'req-25c'),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: tenantActor.id,
+          action: 'meter_readings.read',
+          resource: `meter-readings/${readingId}`,
+          status: 'DENIED',
+          metadata: expect.objectContaining({
+            billingMonth: '2026-06',
+            reason: 'meter_reading_access_denied',
+          }),
+        }),
+      );
+    });
+
+    it('should allow TENANT to read a historical month within their TERMINATED contract term including leap year February boundary', async () => {
+      const leapContract = {
+        id: 'contract-leap',
+        roomId,
+        startDate: new Date('2024-02-29T00:00:00.000Z'),
+        endDate: new Date('2024-06-30T00:00:00.000Z'),
+        status: ContractStatus.TERMINATED,
+      };
+      prisma.meterReading.findUnique.mockResolvedValue({
+        ...sampleReadingWithAccess,
+        billingMonth: '2024-02',
+        room: {
+          ...sampleReadingWithAccess.room,
+          contracts: [leapContract],
+        },
+      });
+
+      await expect(
+        service.findOne(readingId, tenantActor, 'req-25d'),
+      ).resolves.toEqual({
+        ...sampleReading,
+        billingMonth: '2024-02',
+      });
     });
   });
 
