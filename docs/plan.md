@@ -313,7 +313,7 @@
     # Test valid sequence: OPEN -> IN_PROGRESS -> RESOLVED -> IN_PROGRESS -> RESOLVED -> CLOSED
     ```
 
-### - [ ] `P4-T2` — Initialize Frontend (React + TypeScript + Vite + Tailwind CSS), API Client & Auth/RBAC Routing
+### - [x] `P4-T2` — Initialize Frontend (React + TypeScript + Vite + Tailwind CSS), API Client & Auth/RBAC Routing
 - **Goal:** Bootstrap the `frontend/` app using the locked stack (React, TypeScript, Vite, Tailwind CSS), cleanly separating API/data contracts from UI presentation, with a login page and role-based navigation shell for all 3 roles.
 - **Dependencies:** `P1-T4`.
 - **Planned files to create/update:**
