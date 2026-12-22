@@ -5,19 +5,6 @@
   gather_facts: true
 
   vars:
-    app_deploy_user: deploy
-    app_deploy_group: deploy
-    app_deploy_dir: /opt/proptech-platform
-    deploy_user_passwordless_sudo: true
-    deploy_user_ssh_public_key: "{{ lookup('env', 'DEPLOY_SSH_PUBLIC_KEY') | default('', true) }}"
-    ssh_port: 22
-    allow_http_port: 80
-    allow_https_port: 443
-    enable_fail2ban: true
-    app_backup_log_file: /var/log/proptech-backup.log
-    app_backup_lock_file: /tmp/proptech-pg-backup.lock
-    app_backup_cron_minute: "30"
-    app_backup_cron_hour: "2"
     sshd_hardening_dropin: /etc/ssh/sshd_config.d/99-proptech-hardening.conf
     docker_gpg_key_path: /etc/apt/keyrings/docker.asc
     docker_repo_list_path: /etc/apt/sources.list.d/docker.list
@@ -40,6 +27,27 @@
       - docker-compose-plugin
 
   pre_tasks:
+    - name: Resolve default configuration variables without overriding group_vars or extra_vars
+      ansible.builtin.set_fact:
+        app_deploy_user: "{{ app_deploy_user | default('deploy', true) }}"
+        app_deploy_group: "{{ app_deploy_group | default('deploy', true) }}"
+        app_deploy_dir: "{{ app_deploy_dir | default('/opt/proptech-platform', true) }}"
+        deploy_user_passwordless_sudo: "{{ deploy_user_passwordless_sudo | default(true) }}"
+        deploy_user_ssh_public_key: >-
+          {{
+            deploy_user_ssh_public_key
+            | default(lookup('env', 'DEPLOY_SSH_PUBLIC_KEY'), true)
+            | default('', true)
+          }}
+        ssh_port: "{{ ssh_port | default(22, true) }}"
+        allow_http_port: "{{ allow_http_port | default(80, true) }}"
+        allow_https_port: "{{ allow_https_port | default(443, true) }}"
+        enable_fail2ban: "{{ enable_fail2ban | default(true) }}"
+        app_backup_log_file: "{{ app_backup_log_file | default('/var/log/proptech-backup.log', true) }}"
+        app_backup_lock_file: "{{ app_backup_lock_file | default('/tmp/proptech-pg-backup.lock', true) }}"
+        app_backup_cron_minute: "{{ app_backup_cron_minute | default('30') }}"
+        app_backup_cron_hour: "{{ app_backup_cron_hour | default('2') }}"
+
     - name: Verify target OS is Debian or Ubuntu
       ansible.builtin.assert:
         that:

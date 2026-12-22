@@ -165,6 +165,7 @@ services:
       REMINDER_DAYS_BEFORE_DUE: ${REMINDER_DAYS_BEFORE_DUE:-3}
     networks:
       - internal
+      - egress
     healthcheck:
       test:
         [
@@ -283,6 +284,8 @@ networks:
   internal:
     driver: bridge
     internal: true
+  egress:
+    driver: bridge
 
 volumes:
   postgres_prod_data:

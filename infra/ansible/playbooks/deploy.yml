@@ -5,24 +5,6 @@
   gather_facts: false
 
   vars:
-    app_deploy_user: deploy
-    app_deploy_group: deploy
-    app_deploy_dir: /opt/proptech-platform
-    app_repo_root: "{{ playbook_dir }}/../../.."
-    manage_env_file: true
-    pre_deploy_backup: true
-    tls_cert_source_dir: ""
-    tls_generate_self_signed: false
-    container_registry: ghcr.io
-    registry_username: ""
-    registry_password: ""
-    backend_image: ""
-    migrator_image: ""
-    frontend_image: ""
-    healthcheck_url: "https://localhost/api/health"
-    healthcheck_validate_certs: true
-    healthcheck_retries: 20
-    healthcheck_delay: 5
     required_env_keys:
       - DOMAIN_NAME
       - CORS_ORIGIN
@@ -38,6 +20,41 @@
       - MINIO_BUCKET
 
   pre_tasks:
+    - name: Resolve default deployment variables without overriding group_vars or extra_vars
+      ansible.builtin.set_fact:
+        app_deploy_user: "{{ app_deploy_user | default('deploy', true) }}"
+        app_deploy_group: "{{ app_deploy_group | default('deploy', true) }}"
+        app_deploy_dir: "{{ app_deploy_dir | default('/opt/proptech-platform', true) }}"
+        app_repo_root: "{{ app_repo_root | default(playbook_dir ~ '/../../..', true) }}"
+        manage_env_file: "{{ manage_env_file | default(true) }}"
+        pre_deploy_backup: "{{ pre_deploy_backup | default(true) }}"
+        tls_cert_source_dir: "{{ tls_cert_source_dir | default('', true) }}"
+        tls_generate_self_signed: "{{ tls_generate_self_signed | default(false) }}"
+        container_registry: "{{ container_registry | default('ghcr.io', true) }}"
+        registry_username: >-
+          {{
+            registry_username
+            | default(lookup('env', 'REGISTRY_USERNAME'), true)
+            | default('', true)
+          }}
+        backend_image: "{{ backend_image | default('', true) }}"
+        migrator_image: "{{ migrator_image | default('', true) }}"
+        frontend_image: "{{ frontend_image | default('', true) }}"
+        healthcheck_url: "{{ healthcheck_url | default('https://localhost/api/health', true) }}"
+        healthcheck_validate_certs: "{{ healthcheck_validate_certs | default(true) }}"
+        healthcheck_retries: "{{ healthcheck_retries | default(20, true) }}"
+        healthcheck_delay: "{{ healthcheck_delay | default(5, true) }}"
+
+    - name: Resolve registry password default without logging secrets
+      ansible.builtin.set_fact:
+        registry_password: >-
+          {{
+            registry_password
+            | default(lookup('env', 'REGISTRY_PASSWORD'), true)
+            | default('', true)
+          }}
+      no_log: true
+
     - name: Verify required environment variables when manage_env_file is enabled
       ansible.builtin.assert:
         that:
@@ -217,15 +234,7 @@
           environment: "{{ compose_env }}"
           changed_when: true
 
-        - name: Run Prisma database migrations
-          ansible.builtin.command:
-            cmd: docker compose --env-file .env -f docker-compose.prod.yml run --rm migrate
-            chdir: "{{ app_deploy_dir }}"
-          become_user: "{{ app_deploy_user }}"
-          environment: "{{ compose_env }}"
-          changed_when: true
-
-        - name: Start production full stack
+        - name: Deploy production stack (runs migrate once via depends_on before backend)
           ansible.builtin.command:
             cmd: docker compose --env-file .env -f docker-compose.prod.yml up -d --no-build --remove-orphans
             chdir: "{{ app_deploy_dir }}"
@@ -256,7 +265,7 @@
             url: "{{ healthcheck_url }}"
             method: GET
             status_code: 200
-            validate_certs: "{{ healthcheck_validate_certs }}"
+            validate_certs: "{{ healthcheck_validate_certs | bool }}"
           register: healthcheck_result
           until: healthcheck_result.status == 200
           retries: "{{ healthcheck_retries }}"

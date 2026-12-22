@@ -427,10 +427,7 @@ jobs:
           echo "Pulling images: ${BACKEND_IMAGE}, ${MIGRATOR_IMAGE}, ${FRONTEND_IMAGE}"
           docker compose --env-file .env -f docker-compose.prod.yml pull migrate backend frontend
 
-          echo "Running database migrations (prisma migrate deploy)..."
-          docker compose --env-file .env -f docker-compose.prod.yml run --rm migrate
-
-          echo "Deploying production stack..."
+          echo "Deploying production stack (runs migrate once via depends_on before backend)..."
           docker compose --env-file .env -f docker-compose.prod.yml up -d --no-build
 
           cat > .current-images.env <<IMG_EOF
