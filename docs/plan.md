@@ -165,7 +165,7 @@
     curl -i http://localhost:3000/api/rooms -H "Authorization: Bearer <TENANT_TOKEN>"
     ```
 
-### - [ ] `P2-T3` — Lease Contracts Module (`/api/contracts` & `/api/contracts/:id/terminate`)
+### - [x] `P2-T3` — Lease Contracts Module (`/api/contracts` & `/api/contracts/:id/terminate`)
 - **Goal:** Implement lease contract CRUD and contract termination inside PostgreSQL transactions to keep room status (`VACANT` <-> `OCCUPIED`) strictly consistent.
 - **Dependencies:** `P2-T2`.
 - **Planned files to create/update:**
