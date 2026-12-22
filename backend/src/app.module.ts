@@ -8,6 +8,7 @@ import pino from 'pino';
 import { AuthModule } from './auth/auth.module';
 import { BuildingsModule } from './buildings/buildings.module';
 import { ContractsModule } from './contracts/contracts.module';
+import { FilesModule } from './files/files.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AuditLoggerModule } from './common/logger/audit-logger.module';
@@ -73,6 +74,7 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     BuildingsModule,
     RoomsModule,
     ContractsModule,
+    FilesModule,
     UsersModule,
   ],
   providers: [

@@ -7,9 +7,13 @@ describe('validateEnv', () => {
     DATABASE_URL:
       'postgresql://proptech:password@localhost:5432/proptech_dev?schema=public',
     JWT_SECRET: 'test-jwt-secret-key',
+    MINIO_ENDPOINT: 'localhost',
+    MINIO_ACCESS_KEY: 'minioadmin',
+    MINIO_SECRET_KEY: 'test-minio-secret',
+    MINIO_BUCKET: 'proptech-uploads',
   };
 
-  it('applies defaults for NODE_ENV, PORT, LOG_LEVEL, and JWT_EXPIRES_IN', () => {
+  it('applies defaults for NODE_ENV, PORT, LOG_LEVEL, JWT_EXPIRES_IN, and MinIO optionals', () => {
     const result = validateEnv(baseValidEnv);
 
     expect(result.NODE_ENV).toBe(Environment.Development);
@@ -19,6 +23,13 @@ describe('validateEnv', () => {
     expect(result.DATABASE_URL).toBe(baseValidEnv.DATABASE_URL);
     expect(result.JWT_SECRET).toBe(baseValidEnv.JWT_SECRET);
     expect(result.JWT_EXPIRES_IN).toBe('1d');
+    expect(result.MINIO_ENDPOINT).toBe('localhost');
+    expect(result.MINIO_PUBLIC_URL).toBeUndefined();
+    expect(result.MINIO_PORT).toBe(9000);
+    expect(result.MINIO_USE_SSL).toBe(false);
+    expect(result.MINIO_ACCESS_KEY).toBe('minioadmin');
+    expect(result.MINIO_SECRET_KEY).toBe('test-minio-secret');
+    expect(result.MINIO_BUCKET).toBe('proptech-uploads');
   });
 
   it('parses valid explicit values', () => {
@@ -30,6 +41,13 @@ describe('validateEnv', () => {
       DATABASE_URL: baseValidEnv.DATABASE_URL,
       JWT_SECRET: 'prod-secret',
       JWT_EXPIRES_IN: '2h',
+      MINIO_ENDPOINT: 'minio',
+      MINIO_PUBLIC_URL: 'https://files.example.com',
+      MINIO_PORT: '9443',
+      MINIO_USE_SSL: 'true',
+      MINIO_ACCESS_KEY: 'prod-key',
+      MINIO_SECRET_KEY: 'prod-secret-key',
+      MINIO_BUCKET: 'prod-uploads',
     });
 
     expect(result.NODE_ENV).toBe(Environment.Production);
@@ -38,26 +56,50 @@ describe('validateEnv', () => {
     expect(result.CORS_ORIGIN).toBe('https://app.example.com');
     expect(result.JWT_SECRET).toBe('prod-secret');
     expect(result.JWT_EXPIRES_IN).toBe('2h');
+    expect(result.MINIO_ENDPOINT).toBe('minio');
+    expect(result.MINIO_PUBLIC_URL).toBe('https://files.example.com');
+    expect(result.MINIO_PORT).toBe(9443);
+    expect(result.MINIO_USE_SSL).toBe(true);
+    expect(result.MINIO_ACCESS_KEY).toBe('prod-key');
+    expect(result.MINIO_SECRET_KEY).toBe('prod-secret-key');
+    expect(result.MINIO_BUCKET).toBe('prod-uploads');
   });
 
   it('rejects missing required fields', () => {
     expect(() => validateEnv({})).toThrow('Environment validation failed');
     expect(() =>
       validateEnv({
-        CORS_ORIGIN: baseValidEnv.CORS_ORIGIN,
-        DATABASE_URL: baseValidEnv.DATABASE_URL,
+        ...baseValidEnv,
+        JWT_SECRET: undefined,
       }),
     ).toThrow('JWT_SECRET');
     expect(() =>
       validateEnv({
-        CORS_ORIGIN: baseValidEnv.CORS_ORIGIN,
-        DATABASE_URL: baseValidEnv.DATABASE_URL,
+        ...baseValidEnv,
         JWT_SECRET: '',
       }),
     ).toThrow('JWT_SECRET');
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        MINIO_ENDPOINT: '',
+      }),
+    ).toThrow('MINIO_ENDPOINT');
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        MINIO_SECRET_KEY: '',
+      }),
+    ).toThrow('MINIO_SECRET_KEY');
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        MINIO_BUCKET: '',
+      }),
+    ).toThrow('MINIO_BUCKET');
   });
 
-  it('rejects invalid PORT and LOG_LEVEL', () => {
+  it('rejects invalid PORT, LOG_LEVEL, and MinIO settings', () => {
     expect(() => validateEnv({ ...baseValidEnv, PORT: '70000' })).toThrow(
       'Environment validation failed',
     );
@@ -68,6 +110,18 @@ describe('validateEnv', () => {
 
     expect(() =>
       validateEnv({ ...baseValidEnv, LOG_LEVEL: 'verbose' }),
+    ).toThrow('Environment validation failed');
+
+    expect(() => validateEnv({ ...baseValidEnv, MINIO_PORT: '0' })).toThrow(
+      'Environment validation failed',
+    );
+
+    expect(() =>
+      validateEnv({ ...baseValidEnv, MINIO_USE_SSL: 'yes' }),
+    ).toThrow('Environment validation failed');
+
+    expect(() =>
+      validateEnv({ ...baseValidEnv, MINIO_PUBLIC_URL: 'not-a-url' }),
     ).toThrow('Environment validation failed');
   });
 });

@@ -1,9 +1,12 @@
 import { Transform, plainToInstance } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
+  IsUrl,
   Max,
   Min,
   validateSync,
@@ -64,6 +67,65 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   JWT_EXPIRES_IN = '1d';
+
+  @IsString()
+  @IsNotEmpty()
+  MINIO_ENDPOINT!: string;
+
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    return typeof value === 'string' ? value.trim() : value;
+  })
+  @IsOptional()
+  @IsUrl({
+    require_tld: false,
+    require_protocol: true,
+    protocols: ['http', 'https'],
+  })
+  MINIO_PUBLIC_URL?: string;
+
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? 9000 : Number(value),
+  )
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  MINIO_PORT = 9000;
+
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === undefined || value === '') {
+      return false;
+    }
+    if (typeof value === 'boolean') {
+      return value;
+    }
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'true') {
+        return true;
+      }
+      if (normalized === 'false') {
+        return false;
+      }
+    }
+    return value;
+  })
+  @IsBoolean()
+  MINIO_USE_SSL = false;
+
+  @IsString()
+  @IsNotEmpty()
+  MINIO_ACCESS_KEY!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  MINIO_SECRET_KEY!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  MINIO_BUCKET!: string;
 }
 
 export function validateEnv(

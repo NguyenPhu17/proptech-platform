@@ -8,7 +8,7 @@
 | Phase | Main Scope | Tasks | Status |
 | :--- | :--- | :---: | :--- |
 | **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | Completed |
-| **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | In Progress |
+| **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram/Email) | 3 | Not Started |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Not Started |
 | **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | Not Started |
@@ -186,7 +186,7 @@
     curl -i -X POST http://localhost:3000/api/contracts/<CONTRACT_ID>/terminate -H "Authorization: Bearer <MANAGER_TOKEN>"
     ```
 
-### - [ ] `P2-T4` — File Upload/Download Module via MinIO Presigned URLs (`/api/files/*`)
+### - [x] `P2-T4` — File Upload/Download Module via MinIO Presigned URLs (`/api/files/*`)
 - **Goal:** Build attachment management (`USER_ID_CARD`, `CONTRACT`, `TICKET`, `PAYMENT_PROOF`) using strictly MinIO Presigned URLs (5-minute expiry), never passing binary payloads through backend request bodies.
 - **Dependencies:** `P2-T3`.
 - **Planned files to create/update:**
