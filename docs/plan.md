@@ -40,7 +40,7 @@
     curl -f http://localhost:9000/minio/health/live
     ```
 
-### - [ ] `P1-T2` — Initialize NestJS Backend skeleton, Env Config, Structured JSON Logging (Pino), and `/api/health`
+### - [x] `P1-T2` — Initialize NestJS Backend skeleton, Env Config, Structured JSON Logging (Pino), and `/api/health`
 - **Goal:** Bootstrap the NestJS (TypeScript) application in `backend/`, configure safe environment variable loading, global validation, structured JSON logging with Pino (including `requestId` and an audit helper), and the public `GET /api/health` endpoint.
 - **Dependencies:** `P1-T1`.
 - **Planned files to create/update:**

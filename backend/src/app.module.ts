@@ -1,0 +1,64 @@
+import { Module, RequestMethod } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { randomUUID } from 'crypto';
+import type { IncomingMessage, ServerResponse } from 'http';
+import { LoggerModule } from 'nestjs-pino';
+import pino from 'pino';
+import { AuditLoggerModule } from './common/logger/audit-logger.module';
+import { LogLevel, validateEnv } from './config/env.validation';
+import { HealthModule } from './health/health.module';
+
+const REQUEST_ID_HEADER = 'x-request-id';
+const MAX_REQUEST_ID_LENGTH = 128;
+
+function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
+  const headerValue = req.headers[REQUEST_ID_HEADER];
+  const rawId = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
+  const requestId =
+    trimmed.length > 0 && trimmed.length <= MAX_REQUEST_ID_LENGTH
+      ? trimmed
+      : randomUUID();
+  res.setHeader(REQUEST_ID_HEADER, requestId);
+  return requestId;
+}
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      cache: true,
+      validate: validateEnv,
+    }),
+    LoggerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        forRoutes: [{ path: '{*path}', method: RequestMethod.ALL }],
+        pinoHttp: {
+          level: configService.get<LogLevel>('LOG_LEVEL', LogLevel.Info),
+          base: { service: 'proptech-backend' },
+          timestamp: pino.stdTimeFunctions.isoTime,
+          formatters: {
+            level: (label: string) => ({ level: label }),
+          },
+          redact: {
+            paths: [
+              'req.headers.authorization',
+              'req.headers.cookie',
+              'res.headers["set-cookie"]',
+            ],
+            remove: true,
+          },
+          genReqId: resolveRequestId,
+          customProps: (req: IncomingMessage) => ({
+            requestId: req.id,
+          }),
+        },
+      }),
+    }),
+    AuditLoggerModule,
+    HealthModule,
+  ],
+})
+export class AppModule {}
