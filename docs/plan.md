@@ -11,7 +11,7 @@
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram) | 3 | Completed |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Completed |
-| **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | Not Started |
+| **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | In Progress |
 
 ---
 
@@ -389,7 +389,7 @@
 
 ## Phase 5: DevOps & Operations
 
-### - [ ] `P5-T1` — Multi-stage Dockerfiles, Nginx Reverse Proxy (HTTPS/TLS) & `docker-compose.prod.yml`
+### - [x] `P5-T1` — Multi-stage Dockerfiles, Nginx Reverse Proxy (HTTPS/TLS) & `docker-compose.prod.yml`
 - **Goal:** Containerize `backend/` and `frontend/` with multi-stage `Dockerfile`s, configure Nginx as an HTTPS/TLS reverse proxy in front of the stack, and run the production full stack with `docker-compose.prod.yml` over isolated internal networks.
 - **Dependencies:** `P4-T5`.
 - **Planned files to create/update:**

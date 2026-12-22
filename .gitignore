@@ -13,7 +13,9 @@
 # Private keys & certificates
 *.pem
 *.key
+*.crt
 id_rsa*
+infra/nginx/certs/
 
 # Dependencies & build outputs
 node_modules/
