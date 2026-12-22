@@ -19,7 +19,19 @@ COPY src ./src
 RUN npm run build
 
 # Stage 3: Dedicated migrator target for safe one-shot schema deployment
-FROM build AS migrator
+FROM node:22-alpine AS migrator
+
+RUN apk upgrade --no-cache \
+  && apk add --no-cache openssl \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+     /usr/local/lib/node_modules/corepack /usr/local/bin/corepack \
+     /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
+WORKDIR /app
+
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/prisma ./prisma
+COPY --from=build --chown=node:node /app/package.json ./package.json
 
 USER node
 
@@ -38,7 +50,11 @@ RUN npm ci --omit=dev && npm cache clean --force
 # Stage 5: Minimal non-root runtime image
 FROM node:22-alpine AS runner
 
-RUN apk add --no-cache openssl
+RUN apk upgrade --no-cache \
+  && apk add --no-cache openssl \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+     /usr/local/lib/node_modules/corepack /usr/local/bin/corepack \
+     /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 ENV NODE_ENV=production
 WORKDIR /app

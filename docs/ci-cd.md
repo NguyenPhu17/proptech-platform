@@ -23,7 +23,7 @@ lint_test  ──►  build  ──►  security_scan (Trivy)  ──►  push (
 | Trigger | `lint_test` | `build` | `security_scan` | `push` | `deploy` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Pull Request (`main`) | Auto | Auto | Auto | Skipped | Skipped |
-| Push to Default Branch (`main`) | Auto | Auto | Auto | Auto | Runs (approval gate via Environment) |
+| Push to Default Branch (`main`) | Auto | Auto | Auto | Auto | Skipped |
 | Release Tag (`v*`) | Auto | Auto | Auto | Auto | Runs (approval gate via Environment) |
 | Manual (`workflow_dispatch`) | Auto | Auto | Auto | Default branch / tag only | Default branch / tag only |
 
