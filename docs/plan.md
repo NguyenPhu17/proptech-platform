@@ -413,7 +413,7 @@
     curl -kI https://localhost/
     ```
 
-### - [ ] `P5-T2` — Centralized Observability with Loki + Promtail (Structured JSON Logs)
+### - [x] `P5-T2` — Centralized Observability with Loki + Promtail (Structured JSON Logs)
 - **Goal:** Deploy Loki and Promtail to collect container logs across the stack, parsing NestJS/Pino JSON logs so BullMQ billing job logs and user audit logs can be queried quickly.
 - **Dependencies:** `P5-T1`.
 - **Planned files to create/update:**
