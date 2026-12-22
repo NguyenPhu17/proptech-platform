@@ -144,7 +144,7 @@
     curl -i -X DELETE http://localhost:3000/api/buildings/<BUILDING_ID> -H "Authorization: Bearer <MANAGER_TOKEN>"
     ```
 
-### - [ ] `P2-T2` — Rooms Management Module (`/api/rooms`) with RBAC Scoping
+### - [x] `P2-T2` — Rooms Management Module (`/api/rooms`) with RBAC Scoping
 - **Goal:** Implement room CRUD within buildings, filtering by building and status (`VACANT`, `OCCUPIED`, `MAINTENANCE`), enforcing `UNIQUE(building_id, code)` and scoping data access per role.
 - **Dependencies:** `P2-T1`.
 - **Planned files to create/update:**

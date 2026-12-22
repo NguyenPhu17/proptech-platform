@@ -13,6 +13,7 @@ import { AuditLoggerModule } from './common/logger/audit-logger.module';
 import { LogLevel, validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RoomsModule } from './rooms/rooms.module';
 import { UsersModule } from './users/users.module';
 
 const REQUEST_ID_HEADER = 'x-request-id';
@@ -69,6 +70,7 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     HealthModule,
     AuthModule,
     BuildingsModule,
+    RoomsModule,
     UsersModule,
   ],
   providers: [
