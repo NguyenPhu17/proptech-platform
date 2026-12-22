@@ -432,7 +432,7 @@
     docker compose -f docker-compose.prod.yml exec loki wget -qO- 'http://localhost:3100/loki/api/v1/query?query={service="backend"}|= "billingMonth"'
     ```
 
-### - [ ] `P5-T3` — PostgreSQL Backup & Restore to MinIO/S3 (Bash Script + Cron + Restore Test)
+### - [x] `P5-T3` — PostgreSQL Backup & Restore to MinIO/S3 (Bash Script + Cron + Restore Test)
 - **Goal:** Write automated scripts to back up PostgreSQL (`pg_dump` -> `gzip` -> upload to MinIO/S3 -> prune expired backups by retention), provide a Cron schedule template, and write a restore script targeting a clean DB to verify Disaster Recovery (DR).
 - **Dependencies:** `P5-T1`.
 - **Planned files to create/update:**

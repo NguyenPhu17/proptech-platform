@@ -1,0 +1,16 @@
+# PropTech Platform — Automated PostgreSQL Backup Cron Schedule
+#
+# Install on server (as a user in the `docker` group or root):
+#   sudo touch /var/log/proptech-backup.log
+#   sudo chown <deploy_user>:<deploy_user> /var/log/proptech-backup.log
+#   crontab -e   # paste the active line below after updating paths
+#
+# Note: Never place passwords, API keys, or secrets in crontab.
+# Scripts safely read credentials from ENV_FILE and running containers.
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=UTC
+
+# Run daily at 02:30 UTC; flock prevents overlapping runs if a backup takes long.
+30 2 * * * /usr/bin/flock -n /tmp/proptech-pg-backup.lock /usr/bin/env COMPOSE_FILE=/opt/proptech-platform/docker-compose.prod.yml ENV_FILE=/opt/proptech-platform/.env /opt/proptech-platform/infra/scripts/backup-pg.sh >> /var/log/proptech-backup.log 2>&1
