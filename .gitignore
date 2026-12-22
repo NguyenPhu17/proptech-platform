@@ -4,11 +4,20 @@
 !.env.example
 
 # Terraform state & variable files
+# Note: .terraform.lock.hcl is intentionally tracked for reproducible provider versions.
 *.tfstate
 *.tfstate.backup
+*.tfstate.*
 *.tfvars
 !*.tfvars.example
 .terraform/
+crash.log
+crash.*.log
+
+# Ansible local inventory, secrets & retry files (keep *.example tracked)
+infra/ansible/inventory.ini
+infra/ansible/group_vars/all.yml
+*.retry
 
 # Private keys & certificates
 *.pem

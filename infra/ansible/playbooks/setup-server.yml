@@ -1,0 +1,352 @@
+---
+- name: Harden server and install runtime prerequisites for PropTech platform
+  hosts: proptech_prod
+  become: true
+  gather_facts: true
+
+  vars:
+    app_deploy_user: deploy
+    app_deploy_group: deploy
+    app_deploy_dir: /opt/proptech-platform
+    deploy_user_passwordless_sudo: true
+    deploy_user_ssh_public_key: "{{ lookup('env', 'DEPLOY_SSH_PUBLIC_KEY') | default('', true) }}"
+    ssh_port: 22
+    allow_http_port: 80
+    allow_https_port: 443
+    enable_fail2ban: true
+    app_backup_log_file: /var/log/proptech-backup.log
+    app_backup_lock_file: /tmp/proptech-pg-backup.lock
+    app_backup_cron_minute: "30"
+    app_backup_cron_hour: "2"
+    sshd_hardening_dropin: /etc/ssh/sshd_config.d/99-proptech-hardening.conf
+    docker_gpg_key_path: /etc/apt/keyrings/docker.asc
+    docker_repo_list_path: /etc/apt/sources.list.d/docker.list
+    required_packages:
+      - ufw
+      - fail2ban
+      - curl
+      - ca-certificates
+      - gnupg
+      - cron
+      - util-linux
+      - openssl
+      - python3
+      - logrotate
+    docker_packages:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+
+  pre_tasks:
+    - name: Verify target OS is Debian or Ubuntu
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['os_family'] == 'Debian'
+        fail_msg: "This playbook supports Debian/Ubuntu hosts only."
+
+    - name: Verify deploy user SSH public key is provided
+      ansible.builtin.assert:
+        that:
+          - deploy_user_ssh_public_key | trim | length > 0
+          - deploy_user_ssh_public_key is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\s+')
+        fail_msg: >-
+          Set deploy_user_ssh_public_key in group_vars/all.yml or export DEPLOY_SSH_PUBLIC_KEY
+          with a valid OpenSSH public key before running setup-server.yml.
+
+    - name: Verify allowed firewall ports are valid integers
+      ansible.builtin.assert:
+        that:
+          - ssh_port | int > 0
+          - ssh_port | int <= 65535
+          - allow_http_port | int > 0
+          - allow_https_port | int > 0
+
+  handlers:
+    - name: Reload SSH service
+      ansible.builtin.service:
+        name: "{{ 'ssh' if ansible_facts['distribution'] == 'Ubuntu' else 'sshd' }}"
+        state: reloaded
+
+    - name: Restart fail2ban
+      ansible.builtin.service:
+        name: fail2ban
+        state: restarted
+
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+
+  tasks:
+    - name: Update apt cache and apply safe security upgrades
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        upgrade: safe
+
+    - name: Install base administration, firewall, and cron utilities
+      ansible.builtin.apt:
+        name: "{{ required_packages }}"
+        state: present
+
+    - name: Ensure deploy group exists
+      ansible.builtin.group:
+        name: "{{ app_deploy_group }}"
+        state: present
+
+    - name: Ensure non-root deploy user exists
+      ansible.builtin.user:
+        name: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        groups: sudo
+        append: true
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+        state: present
+
+    - name: Configure passwordless sudo drop-in for deploy user
+      ansible.builtin.copy:
+        dest: "/etc/sudoers.d/90-{{ app_deploy_user }}"
+        content: |
+          {{ app_deploy_user }} ALL=(ALL) NOPASSWD:ALL
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      when: deploy_user_passwordless_sudo | bool
+
+    - name: Ensure .ssh directory exists for deploy user
+      ansible.builtin.file:
+        path: "/home/{{ app_deploy_user }}/.ssh"
+        state: directory
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "0700"
+
+    - name: Install SSH authorized key for deploy user
+      ansible.builtin.copy:
+        dest: "/home/{{ app_deploy_user }}/.ssh/authorized_keys"
+        content: "{{ deploy_user_ssh_public_key | trim }}\n"
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "0600"
+
+    - name: Ensure sshd_config.d drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Apply and validate SSH hardening drop-in configuration
+      block:
+        - name: Write SSH hardening drop-in config
+          ansible.builtin.copy:
+            dest: "{{ sshd_hardening_dropin }}"
+            content: |
+              # Managed by Ansible (PropTech Platform)
+              PermitRootLogin no
+              PasswordAuthentication no
+              KbdInteractiveAuthentication no
+              PubkeyAuthentication yes
+              X11Forwarding no
+              MaxAuthTries 3
+              ClientAliveInterval 300
+              ClientAliveCountMax 2
+            owner: root
+            group: root
+            mode: "0644"
+          register: sshd_hardening_result
+          notify: Reload SSH service
+
+        - name: Validate sshd configuration before reload
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+      rescue:
+        - name: Remove invalid SSH hardening drop-in to preserve access
+          ansible.builtin.file:
+            path: "{{ sshd_hardening_dropin }}"
+            state: absent
+
+        - name: Fail because sshd validation failed
+          ansible.builtin.fail:
+            msg: "sshd -t validation failed; reverted {{ sshd_hardening_dropin }} to prevent lockout."
+
+    - name: Configure minimal fail2ban jail for SSH
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        content: |
+          [sshd]
+          enabled = true
+          port = {{ ssh_port }}
+          maxretry = 5
+          findtime = 10m
+          bantime = 1h
+        owner: root
+        group: root
+        mode: "0644"
+      when: enable_fail2ban | bool
+      notify: Restart fail2ban
+
+    - name: Ensure fail2ban service is enabled and running
+      ansible.builtin.service:
+        name: fail2ban
+        enabled: true
+        state: started
+      when: enable_fail2ban | bool
+
+    - name: Read current UFW firewall status
+      ansible.builtin.command: ufw status verbose
+      register: ufw_status
+      changed_when: false
+
+    - name: Set UFW default incoming policy to deny
+      ansible.builtin.command: ufw default deny incoming
+      when: "'deny (incoming)' not in ufw_status.stdout"
+      changed_when: true
+
+    - name: Set UFW default outgoing policy to allow
+      ansible.builtin.command: ufw default allow outgoing
+      when: "'allow (outgoing)' not in ufw_status.stdout"
+      changed_when: true
+
+    - name: Allow only SSH, HTTP, and HTTPS inbound ports in UFW
+      ansible.builtin.command: "ufw allow {{ item }}/tcp comment 'PropTech allowed port'"
+      loop:
+        - "{{ ssh_port }}"
+        - "{{ allow_http_port }}"
+        - "{{ allow_https_port }}"
+      when: ufw_status.stdout is not search('(^|\n)' ~ (item | string) ~ '/tcp\s+ALLOW')
+      changed_when: true
+
+    - name: Enable UFW firewall
+      ansible.builtin.command: ufw --force enable
+      when: "'Status: active' not in ufw_status.stdout"
+      changed_when: true
+
+    - name: Ensure UFW service is enabled
+      ansible.builtin.service:
+        name: ufw
+        enabled: true
+        state: started
+
+    - name: Detect dpkg architecture for Docker repository
+      ansible.builtin.command: dpkg --print-architecture
+      register: dpkg_arch
+      changed_when: false
+
+    - name: Ensure /etc/apt/keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Docker official GPG key
+      ansible.builtin.get_url:
+        url: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+        dest: "{{ docker_gpg_key_path }}"
+        mode: "0644"
+        force: false
+
+    - name: Add official Docker APT repository
+      ansible.builtin.copy:
+        dest: "{{ docker_repo_list_path }}"
+        content: >-
+          deb [arch={{ dpkg_arch.stdout | trim }} signed-by={{ docker_gpg_key_path }}]
+          https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}
+          {{ ansible_facts['distribution_release'] }} stable
+        owner: root
+        group: root
+        mode: "0644"
+      register: docker_repo_result
+
+    - name: Refresh apt cache after adding Docker repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: docker_repo_result.changed
+
+    - name: Install Docker Engine and Docker Compose plugin
+      ansible.builtin.apt:
+        name: "{{ docker_packages }}"
+        state: present
+
+    - name: Ensure Docker service is enabled and started
+      ansible.builtin.service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Add deploy user to docker group
+      ansible.builtin.user:
+        name: "{{ app_deploy_user }}"
+        groups: docker
+        append: true
+
+    - name: Create deployment directory layout
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ app_deploy_dir }}", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/nginx", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/nginx/conf.d", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/nginx/certs", mode: "0700" }
+        - { path: "{{ app_deploy_dir }}/infra/observability", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/scripts", mode: "0755" }
+
+    - name: Ensure backup log file exists with restricted permissions
+      ansible.builtin.file:
+        path: "{{ app_backup_log_file }}"
+        state: touch
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "0640"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Configure logrotate for PostgreSQL backup log
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/proptech-backup
+        content: |
+          {{ app_backup_log_file }} {
+              weekly
+              rotate 8
+              compress
+              delaycompress
+              missingok
+              notifempty
+              copytruncate
+              su {{ app_deploy_user }} {{ app_deploy_group }}
+          }
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Ensure cron service is enabled and running
+      ansible.builtin.service:
+        name: cron
+        enabled: true
+        state: started
+
+    - name: Install daily PostgreSQL backup cron job (matching infra/scripts/crontab.example)
+      ansible.builtin.copy:
+        dest: /etc/cron.d/proptech-backup
+        content: |
+          SHELL=/bin/bash
+          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          CRON_TZ=UTC
+
+          # Run daily at {{ app_backup_cron_hour }}:{{ app_backup_cron_minute }} UTC; flock prevents overlapping runs.
+          {{ app_backup_cron_minute }} {{ app_backup_cron_hour }} * * * {{ app_deploy_user }} /usr/bin/flock -n {{ app_backup_lock_file }} /usr/bin/env COMPOSE_FILE={{ app_deploy_dir }}/docker-compose.prod.yml ENV_FILE={{ app_deploy_dir }}/.env {{ app_deploy_dir }}/infra/scripts/backup-pg.sh >> {{ app_backup_log_file }} 2>&1
+        owner: root
+        group: root
+        mode: "0644"

@@ -11,7 +11,7 @@
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram) | 3 | Completed |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Completed |
-| **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitHub Actions+Trivy, Terraform, Ansible) | 5 | In Progress |
+| **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitHub Actions+Trivy, Terraform, Ansible) | 5 | Completed |
 
 ---
 
@@ -472,7 +472,7 @@
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --severity HIGH,CRITICAL --exit-code 0 proptech-backend:latest
     ```
 
-### - [ ] `P5-T5` — Infrastructure as Code (Terraform) & Configuration Management (Ansible)
+### - [x] `P5-T5` — Infrastructure as Code (Terraform) & Configuration Management (Ansible)
 - **Goal:** Complete Terraform configs to provision server and basic networking/firewall, alongside Ansible playbooks for server hardening (user, SSH, UFW, Docker installation, backup cron setup) and production stack deployment.
 - **Dependencies:** `P5-T1`, `P5-T2`, `P5-T3`.
 - **Planned files to create/update:**

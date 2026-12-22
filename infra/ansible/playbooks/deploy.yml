@@ -1,0 +1,271 @@
+---
+- name: Deploy PropTech production stack with Docker Compose
+  hosts: proptech_prod
+  become: true
+  gather_facts: false
+
+  vars:
+    app_deploy_user: deploy
+    app_deploy_group: deploy
+    app_deploy_dir: /opt/proptech-platform
+    app_repo_root: "{{ playbook_dir }}/../../.."
+    manage_env_file: true
+    pre_deploy_backup: true
+    tls_cert_source_dir: ""
+    tls_generate_self_signed: false
+    container_registry: ghcr.io
+    registry_username: ""
+    registry_password: ""
+    backend_image: ""
+    migrator_image: ""
+    frontend_image: ""
+    healthcheck_url: "https://localhost/api/health"
+    healthcheck_validate_certs: true
+    healthcheck_retries: 20
+    healthcheck_delay: 5
+    required_env_keys:
+      - DOMAIN_NAME
+      - CORS_ORIGIN
+      - JWT_SECRET
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - MINIO_ROOT_USER
+      - MINIO_ROOT_PASSWORD
+      - MINIO_PUBLIC_URL
+      - MINIO_ACCESS_KEY
+      - MINIO_SECRET_KEY
+      - MINIO_BUCKET
+
+  pre_tasks:
+    - name: Verify required environment variables when manage_env_file is enabled
+      ansible.builtin.assert:
+        that:
+          - app_env is defined
+          - (app_env[item] | default('') | string | trim | length) > 0
+        fail_msg: "Required env var '{{ item }}' is missing or empty in app_env (set via Ansible Vault or environment variable)."
+      loop: "{{ required_env_keys }}"
+      loop_control:
+        label: "{{ item }}"
+      when: manage_env_file | bool
+      no_log: true
+
+    - name: Prepare compose image override environment
+      ansible.builtin.set_fact:
+        compose_env: >-
+          {{
+            {}
+            | combine({'BACKEND_IMAGE': backend_image} if (backend_image | trim | length > 0) else {})
+            | combine({'MIGRATOR_IMAGE': migrator_image} if (migrator_image | trim | length > 0) else {})
+            | combine({'FRONTEND_IMAGE': frontend_image} if (frontend_image | trim | length > 0) else {})
+          }}
+        has_registry_credentials: >-
+          {{ (registry_username | trim | length > 0) and (registry_password | trim | length > 0) }}
+
+  tasks:
+    - name: Ensure deployment directory structure exists
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ app_deploy_dir }}", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/nginx", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/nginx/conf.d", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/nginx/certs", mode: "0700" }
+        - { path: "{{ app_deploy_dir }}/infra/observability", mode: "0755" }
+        - { path: "{{ app_deploy_dir }}/infra/scripts", mode: "0755" }
+
+    - name: Sync operational config files (excluding TLS private keys)
+      ansible.builtin.copy:
+        src: "{{ app_repo_root }}/{{ item.src }}"
+        dest: "{{ app_deploy_dir }}/{{ item.dest }}"
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: "docker-compose.prod.yml", dest: "docker-compose.prod.yml", mode: "0644" }
+        - { src: "infra/nginx/nginx.conf", dest: "infra/nginx/nginx.conf", mode: "0644" }
+        - { src: "infra/nginx/conf.d/default.conf", dest: "infra/nginx/conf.d/default.conf", mode: "0644" }
+        - { src: "infra/nginx/generate-self-signed.sh", dest: "infra/nginx/generate-self-signed.sh", mode: "0755" }
+        - { src: "infra/observability/loki-config.yml", dest: "infra/observability/loki-config.yml", mode: "0644" }
+        - { src: "infra/observability/promtail-config.yml", dest: "infra/observability/promtail-config.yml", mode: "0644" }
+        - { src: "infra/scripts/backup-pg.sh", dest: "infra/scripts/backup-pg.sh", mode: "0755" }
+        - { src: "infra/scripts/restore-pg.sh", dest: "infra/scripts/restore-pg.sh", mode: "0755" }
+        - { src: "infra/scripts/crontab.example", dest: "infra/scripts/crontab.example", mode: "0644" }
+
+    - name: Render production .env file securely
+      ansible.builtin.copy:
+        dest: "{{ app_deploy_dir }}/.env"
+        content: |
+          # Managed by Ansible - do not edit manually on the server
+          {% for item in app_env | dict2items %}
+          {{ item.key }}={{ item.value }}
+          {% endfor %}
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "0600"
+      when: manage_env_file | bool
+      no_log: true
+
+    - name: Verify .env file exists on server
+      ansible.builtin.stat:
+        path: "{{ app_deploy_dir }}/.env"
+      register: env_file_stat
+
+    - name: Fail if .env file is missing
+      ansible.builtin.assert:
+        that:
+          - env_file_stat.stat.exists
+        fail_msg: "{{ app_deploy_dir }}/.env does not exist. Enable manage_env_file or provision it securely first."
+
+    - name: Copy TLS certificate files from control node when tls_cert_source_dir is set
+      ansible.builtin.copy:
+        src: "{{ tls_cert_source_dir }}/{{ item.name }}"
+        dest: "{{ app_deploy_dir }}/infra/nginx/certs/{{ item.name }}"
+        owner: "{{ app_deploy_user }}"
+        group: "{{ app_deploy_group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { name: "fullchain.pem", mode: "0644" }
+        - { name: "privkey.pem", mode: "0600" }
+      when: tls_cert_source_dir | trim | length > 0
+      no_log: true
+
+    - name: Check existing TLS certificate and private key
+      ansible.builtin.stat:
+        path: "{{ app_deploy_dir }}/infra/nginx/certs/{{ item }}"
+      loop:
+        - fullchain.pem
+        - privkey.pem
+      register: tls_cert_stats
+
+    - name: Generate self-signed TLS certificate for staging/test if requested and missing
+      ansible.builtin.command:
+        cmd: "{{ app_deploy_dir }}/infra/nginx/generate-self-signed.sh"
+        chdir: "{{ app_deploy_dir }}"
+      environment:
+        TLS_CERT_DIR: "{{ app_deploy_dir }}/infra/nginx/certs"
+        DOMAIN_NAME: "{{ (app_env.DOMAIN_NAME | default('localhost')) if app_env is defined else 'localhost' }}"
+        TLS_CERT_DAYS: "{{ (app_env.TLS_CERT_DAYS | default('365')) if app_env is defined else '365' }}"
+      become_user: "{{ app_deploy_user }}"
+      when:
+        - tls_generate_self_signed | bool
+        - not (tls_cert_stats.results[0].stat.exists and tls_cert_stats.results[1].stat.exists)
+      changed_when: true
+
+    - name: Verify TLS certificate and private key are present
+      ansible.builtin.stat:
+        path: "{{ app_deploy_dir }}/infra/nginx/certs/{{ item }}"
+      loop:
+        - fullchain.pem
+        - privkey.pem
+      register: tls_cert_final
+
+    - name: Fail if TLS certificate or key is missing
+      ansible.builtin.assert:
+        that:
+          - tls_cert_final.results[0].stat.exists
+          - tls_cert_final.results[1].stat.exists
+        fail_msg: >-
+          Missing TLS certificate/key in {{ app_deploy_dir }}/infra/nginx/certs/.
+          Provision valid certificates, set tls_cert_source_dir, or set tls_generate_self_signed=true for staging tests.
+
+    - name: Pull images, migrate database, deploy stack, and verify health
+      block:
+        - name: Log in to container registry using stdin
+          ansible.builtin.command:
+            cmd: "docker login {{ container_registry }} -u {{ registry_username }} --password-stdin"
+            stdin: "{{ registry_password }}"
+          become_user: "{{ app_deploy_user }}"
+          when: has_registry_credentials | bool
+          no_log: true
+          changed_when: false
+
+        - name: Check currently running compose services
+          ansible.builtin.command:
+            cmd: docker compose --env-file .env -f docker-compose.prod.yml ps --status running --services
+            chdir: "{{ app_deploy_dir }}"
+          become_user: "{{ app_deploy_user }}"
+          register: running_services
+          changed_when: false
+          failed_when: false
+
+        - name: Run pre-deploy PostgreSQL backup when stack is already running
+          ansible.builtin.command:
+            cmd: >-
+              {{ app_deploy_dir }}/infra/scripts/backup-pg.sh
+              --compose-file {{ app_deploy_dir }}/docker-compose.prod.yml
+              --env-file {{ app_deploy_dir }}/.env
+            chdir: "{{ app_deploy_dir }}"
+          become_user: "{{ app_deploy_user }}"
+          when:
+            - pre_deploy_backup | bool
+            - running_services.rc == 0
+            - "'postgres' in running_services.stdout_lines"
+            - "'minio' in running_services.stdout_lines"
+          changed_when: true
+
+        - name: Pull production container images
+          ansible.builtin.command:
+            cmd: docker compose --env-file .env -f docker-compose.prod.yml pull
+            chdir: "{{ app_deploy_dir }}"
+          become_user: "{{ app_deploy_user }}"
+          environment: "{{ compose_env }}"
+          changed_when: true
+
+        - name: Run Prisma database migrations
+          ansible.builtin.command:
+            cmd: docker compose --env-file .env -f docker-compose.prod.yml run --rm migrate
+            chdir: "{{ app_deploy_dir }}"
+          become_user: "{{ app_deploy_user }}"
+          environment: "{{ compose_env }}"
+          changed_when: true
+
+        - name: Start production full stack
+          ansible.builtin.command:
+            cmd: docker compose --env-file .env -f docker-compose.prod.yml up -d --no-build --remove-orphans
+            chdir: "{{ app_deploy_dir }}"
+          become_user: "{{ app_deploy_user }}"
+          environment: "{{ compose_env }}"
+          changed_when: true
+
+        - name: Record current image tags for rollback support
+          ansible.builtin.shell: |
+            set -euo pipefail
+            if [ -f .current-images.env ]; then
+              cp .current-images.env .previous-images.env
+            fi
+            cat <<EOF > .current-images.env
+            BACKEND_IMAGE={{ backend_image if (backend_image | trim | length > 0) else 'proptech-backend:latest' }}
+            MIGRATOR_IMAGE={{ migrator_image if (migrator_image | trim | length > 0) else 'proptech-backend-migrator:latest' }}
+            FRONTEND_IMAGE={{ frontend_image if (frontend_image | trim | length > 0) else 'proptech-frontend:latest' }}
+            EOF
+            chmod 644 .current-images.env
+          args:
+            chdir: "{{ app_deploy_dir }}"
+            executable: /bin/bash
+          become_user: "{{ app_deploy_user }}"
+          changed_when: true
+
+        - name: Wait for application health endpoint to return HTTP 200
+          ansible.builtin.uri:
+            url: "{{ healthcheck_url }}"
+            method: GET
+            status_code: 200
+            validate_certs: "{{ healthcheck_validate_certs }}"
+          register: healthcheck_result
+          until: healthcheck_result.status == 200
+          retries: "{{ healthcheck_retries }}"
+          delay: "{{ healthcheck_delay }}"
+      always:
+        - name: Log out of container registry
+          ansible.builtin.command:
+            cmd: "docker logout {{ container_registry }}"
+          become_user: "{{ app_deploy_user }}"
+          when: has_registry_credentials | bool
+          changed_when: false
+          failed_when: false

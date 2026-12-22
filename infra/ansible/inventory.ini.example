@@ -1,0 +1,15 @@
+# Copy this file to inventory.ini (gitignored) and replace placeholder values.
+# Before connecting, record the server host key in ~/.ssh/known_hosts:
+#   ssh-keyscan -H 203.0.113.10 >> ~/.ssh/known_hosts
+#
+# First-time bootstrap (setup-server.yml):
+#   Use the cloud provider default user (e.g. ansible_user=ubuntu on AWS Ubuntu AMIs).
+# Ongoing operations & deploys (deploy.yml):
+#   Switch to ansible_user=deploy after setup-server.yml completes.
+
+[proptech_prod]
+proptech-prod-01 ansible_host=203.0.113.10 ansible_user=deploy ansible_port=22
+
+[proptech_prod:vars]
+ansible_ssh_private_key_file=~/.ssh/proptech_ed25519
+ansible_python_interpreter=/usr/bin/python3

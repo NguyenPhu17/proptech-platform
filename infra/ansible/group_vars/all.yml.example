@@ -1,0 +1,111 @@
+# Copy this file to group_vars/all.yml (gitignored) and customize for your environment.
+# NEVER store plaintext passwords, tokens, or private keys in Git.
+# Recommended: store secrets in an Ansible Vault encrypted file (group_vars/vault.yml)
+# or export them as environment variables before running ansible-playbook.
+
+# --- Server & Deploy User ---
+app_deploy_user: deploy
+app_deploy_group: deploy
+app_deploy_dir: /opt/proptech-platform
+deploy_user_passwordless_sudo: true
+
+# OpenSSH public key ONLY (never a private key). Required by setup-server.yml.
+deploy_user_ssh_public_key: "{{ lookup('env', 'DEPLOY_SSH_PUBLIC_KEY') | default('', true) }}"
+
+# --- Network & Hardening ---
+ssh_port: 22
+allow_http_port: 80
+allow_https_port: 443
+enable_fail2ban: true
+
+# --- Automated Backup Cron (aligned with infra/scripts/crontab.example) ---
+app_backup_log_file: /var/log/proptech-backup.log
+app_backup_lock_file: /tmp/proptech-pg-backup.lock
+app_backup_cron_minute: "30"
+app_backup_cron_hour: "2"
+
+# --- Deployment Sources ---
+app_repo_root: "{{ playbook_dir }}/../../.."
+manage_env_file: true
+pre_deploy_backup: true
+
+# TLS certificate handling:
+# - Leave tls_cert_source_dir empty if certs are already placed on the server
+#   at /opt/proptech-platform/infra/nginx/certs/{fullchain.pem,privkey.pem} (e.g. Certbot).
+# - Set tls_generate_self_signed: true ONLY for staging/smoke tests.
+tls_cert_source_dir: ""
+tls_generate_self_signed: false
+
+# --- Container Registry & Immutable Image Tags ---
+# Matches P5-T4 (.github/workflows/ci-cd.yml) and docker-compose.prod.yml.
+container_registry: ghcr.io
+registry_username: "{{ lookup('env', 'REGISTRY_USERNAME') | default('', true) }}"
+registry_password: "{{ vault_registry_password | default(lookup('env', 'REGISTRY_PASSWORD'), true) | default('', true) }}"
+
+backend_image: "ghcr.io/replace-org/proptech-platform/backend:latest"
+migrator_image: "ghcr.io/replace-org/proptech-platform/migrator:latest"
+frontend_image: "ghcr.io/replace-org/proptech-platform/frontend:latest"
+
+# --- Post-Deploy Health Verification ---
+healthcheck_url: "https://localhost/api/health"
+healthcheck_validate_certs: true
+healthcheck_retries: 20
+healthcheck_delay: 5
+
+# --- Runtime Environment Variables (.env, mode 0600) ---
+# Mirrors root .env.example; all secret values come from Ansible Vault or env vars.
+app_env:
+  # Domain, Reverse Proxy & TLS
+  DOMAIN_NAME: "proptech.example.com"
+  HTTP_PORT: "80"
+  HTTPS_PORT: "443"
+  TLS_CERT_DIR: "./infra/nginx/certs"
+  TLS_CERT_DAYS: "365"
+
+  # Backend Runtime & Security
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  JWT_SECRET: "{{ vault_jwt_secret | default(lookup('env', 'JWT_SECRET'), true) }}"
+  JWT_EXPIRES_IN: "1d"
+  CORS_ORIGIN: "https://proptech.example.com"
+
+  # Frontend Build
+  VITE_API_BASE_URL: "/api"
+
+  # PostgreSQL
+  POSTGRES_USER: "proptech"
+  POSTGRES_PASSWORD: "{{ vault_postgres_password | default(lookup('env', 'POSTGRES_PASSWORD'), true) }}"
+  POSTGRES_DB: "proptech_prod"
+  POSTGRES_PORT: "5432"
+
+  # Redis
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: "{{ vault_redis_password | default(lookup('env', 'REDIS_PASSWORD'), true) }}"
+
+  # Billing Scheduler
+  BILLING_CRON: "0 2 1 * *"
+  DEFAULT_SERVICE_FEE: "0"
+  INVOICE_DUE_DAYS: "7"
+
+  # Payment Reminder Notifications (Telegram)
+  TELEGRAM_BOT_TOKEN: "{{ vault_telegram_bot_token | default(lookup('env', 'TELEGRAM_BOT_TOKEN'), true) | default('', true) }}"
+  REMINDER_CRON: "0 8 * * *"
+  REMINDER_DAYS_BEFORE_DUE: "3"
+
+  # MinIO (S3-compatible Object Storage)
+  MINIO_ROOT_USER: "{{ vault_minio_root_user | default(lookup('env', 'MINIO_ROOT_USER'), true) }}"
+  MINIO_ROOT_PASSWORD: "{{ vault_minio_root_password | default(lookup('env', 'MINIO_ROOT_PASSWORD'), true) }}"
+  MINIO_API_PORT: "9000"
+  MINIO_CONSOLE_PORT: "9001"
+  MINIO_ENDPOINT: "minio"
+  MINIO_PUBLIC_URL: "https://proptech.example.com"
+  MINIO_PORT: "9000"
+  MINIO_USE_SSL: "false"
+  MINIO_ACCESS_KEY: "{{ vault_minio_access_key | default(lookup('env', 'MINIO_ACCESS_KEY'), true) }}"
+  MINIO_SECRET_KEY: "{{ vault_minio_secret_key | default(lookup('env', 'MINIO_SECRET_KEY'), true) }}"
+  MINIO_BUCKET: "proptech-uploads"
+
+  # PostgreSQL Backup & DR (MinIO/S3)
+  MINIO_BACKUP_BUCKET: "proptech-backups"
+  BACKUP_RETENTION_DAYS: "14"
