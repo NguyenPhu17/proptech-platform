@@ -6,12 +6,14 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { LoggerModule } from 'nestjs-pino';
 import pino from 'pino';
 import { AuthModule } from './auth/auth.module';
+import { BuildingsModule } from './buildings/buildings.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AuditLoggerModule } from './common/logger/audit-logger.module';
 import { LogLevel, validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { UsersModule } from './users/users.module';
 
 const REQUEST_ID_HEADER = 'x-request-id';
 const MAX_REQUEST_ID_LENGTH = 128;
@@ -66,6 +68,8 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     PrismaModule,
     HealthModule,
     AuthModule,
+    BuildingsModule,
+    UsersModule,
   ],
   providers: [
     {

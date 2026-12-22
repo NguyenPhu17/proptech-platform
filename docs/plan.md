@@ -8,7 +8,7 @@
 | Phase | Main Scope | Tasks | Status |
 | :--- | :--- | :---: | :--- |
 | **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | Completed |
-| **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Not Started |
+| **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | In Progress |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram/Email) | 3 | Not Started |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Not Started |
 | **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | Not Started |
@@ -119,7 +119,7 @@
 
 ## Phase 2: Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs
 
-### - [ ] `P2-T1` — Buildings Management, Manager Assignment & Users Module
+### - [x] `P2-T1` — Buildings Management, Manager Assignment & Users Module
 - **Goal:** Implement building CRUD (`/api/buildings`), utility unit price configuration, assigning/unassigning `MANAGER` accounts to buildings (`/api/buildings/:id/managers`), and user account management (`/api/users`) within proper RBAC boundaries.
 - **Dependencies:** `P1-T4`.
 - **Planned files to create/update:**
