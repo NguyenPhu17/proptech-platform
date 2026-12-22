@@ -22,6 +22,7 @@ import { MeterReadingsModule } from './meter-readings/meter-readings.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RoomsModule } from './rooms/rooms.module';
+import { TicketsModule } from './tickets/tickets.module';
 import { UsersModule } from './users/users.module';
 
 const REQUEST_ID_HEADER = 'x-request-id';
@@ -92,6 +93,7 @@ function resolveRequestId(req: IncomingMessage, res: ServerResponse): string {
     InvoicesModule,
     NotificationsModule,
     FilesModule,
+    TicketsModule,
     UsersModule,
   ],
   providers: [
