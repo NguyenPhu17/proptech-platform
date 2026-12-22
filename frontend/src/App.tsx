@@ -3,8 +3,12 @@ import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
 import { getDefaultRouteForRole } from './config/navigation';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { BuildingsPage } from './pages/BuildingsPage';
+import { ContractsPage } from './pages/ContractsPage';
 import { LoginPage } from './pages/LoginPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
+import { RoomsPage } from './pages/RoomsPage';
+import { UsersPage } from './pages/UsersPage';
 
 function RoleHomeRedirect() {
   const { user, isAuthenticated, isLoading } = useAuth();
@@ -45,46 +49,10 @@ export function App() {
                     />
                   }
                 />
-                <Route
-                  path="/buildings"
-                  element={
-                    <PlaceholderPage
-                      title="Buildings"
-                      description="Manage buildings, electricity and water unit prices, and manager assignments."
-                      plannedTask="P4-T3"
-                    />
-                  }
-                />
-                <Route
-                  path="/rooms"
-                  element={
-                    <PlaceholderPage
-                      title="Rooms"
-                      description="Create, update, and filter rental rooms across buildings by occupancy status."
-                      plannedTask="P4-T3"
-                    />
-                  }
-                />
-                <Route
-                  path="/contracts"
-                  element={
-                    <PlaceholderPage
-                      title="Contracts"
-                      description="Create and terminate lease contracts and manage contract and ID card attachments."
-                      plannedTask="P4-T3"
-                    />
-                  }
-                />
-                <Route
-                  path="/users"
-                  element={
-                    <PlaceholderPage
-                      title="Users"
-                      description="Manage manager and tenant accounts and configure Telegram notification chat IDs."
-                      plannedTask="P4-T3"
-                    />
-                  }
-                />
+                <Route path="/buildings" element={<BuildingsPage />} />
+                <Route path="/rooms" element={<RoomsPage />} />
+                <Route path="/contracts" element={<ContractsPage />} />
+                <Route path="/users" element={<UsersPage />} />
                 <Route
                   path="/meter-readings"
                   element={

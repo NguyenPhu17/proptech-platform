@@ -332,7 +332,7 @@
     cd frontend && npx tsc --noEmit && npm run lint && npm run build
     ```
 
-### - [ ] `P4-T3` — Frontend — Buildings, Rooms, Contracts, Users & MinIO Presigned URL Upload Component
+### - [x] `P4-T3` — Frontend — Buildings, Rooms, Contracts, Users & MinIO Presigned URL Upload Component
 - **Goal:** Build core management pages for `OWNER`/`MANAGER` and reusable file upload/download components powered directly by MinIO Presigned URLs (ID cards, contracts).
 - **Dependencies:** `P2-T4`, `P4-T2`.
 - **Planned files to create/update:**
