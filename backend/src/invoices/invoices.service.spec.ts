@@ -25,8 +25,9 @@ describe('InvoicesService', () => {
     invoice: {
       findMany: jest.Mock;
       findUnique: jest.Mock;
-      update: jest.Mock;
+      updateMany: jest.Mock;
     };
+    $transaction: jest.Mock;
   };
   let auditLogger: { log: jest.Mock };
 
@@ -138,15 +139,20 @@ describe('InvoicesService', () => {
   };
 
   beforeEach(() => {
+    const invoiceOps = {
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      updateMany: jest.fn(),
+    };
     prisma = {
       building: { findUnique: jest.fn() },
       room: { findUnique: jest.fn() },
       contract: { findUnique: jest.fn() },
-      invoice: {
-        findMany: jest.fn(),
-        findUnique: jest.fn(),
-        update: jest.fn(),
-      },
+      invoice: invoiceOps,
+      $transaction: jest.fn(
+        async (fn: (tx: { invoice: typeof invoiceOps }) => Promise<unknown>) =>
+          fn({ invoice: invoiceOps }),
+      ),
     };
     auditLogger = { log: jest.fn() };
     service = new InvoicesService(
@@ -286,7 +292,8 @@ describe('InvoicesService', () => {
         service.markPaid(invoiceId, {}, tenantActor, 'req-13'),
       ).rejects.toThrow(ForbiddenException);
 
-      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.invoice.updateMany).not.toHaveBeenCalled();
       expect(auditLogger.log).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: tenantActor.id,
@@ -303,7 +310,7 @@ describe('InvoicesService', () => {
         service.markPaid(invoiceId, {}, unassignedManagerActor, 'req-14'),
       ).rejects.toThrow(ForbiddenException);
 
-      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(prisma.invoice.updateMany).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException when invoice is CANCELLED', async () => {
@@ -316,7 +323,7 @@ describe('InvoicesService', () => {
         service.markPaid(invoiceId, {}, ownerActor, 'req-15'),
       ).rejects.toThrow(BadRequestException);
 
-      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(prisma.invoice.updateMany).not.toHaveBeenCalled();
       expect(auditLogger.log).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'invoices.mark_paid',
@@ -336,7 +343,7 @@ describe('InvoicesService', () => {
         service.markPaid(invoiceId, {}, managerActor, 'req-16'),
       ).rejects.toThrow(ConflictException);
 
-      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(prisma.invoice.updateMany).not.toHaveBeenCalled();
       expect(auditLogger.log).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'invoices.mark_paid',
@@ -345,7 +352,7 @@ describe('InvoicesService', () => {
       );
     });
 
-    it('marks PENDING invoice as PAID with explicit paidAt and emits audit log', async () => {
+    it('marks PENDING invoice as PAID atomically with explicit paidAt and emits audit log after commit', async () => {
       const paidAtIso = '2026-12-05T10:30:00.000Z';
       const updatedInvoice = {
         ...baseInvoice,
@@ -353,8 +360,10 @@ describe('InvoicesService', () => {
         paidAt: new Date(paidAtIso),
       };
 
-      prisma.invoice.findUnique.mockResolvedValue(invoiceWithAccess);
-      prisma.invoice.update.mockResolvedValue(updatedInvoice);
+      prisma.invoice.findUnique
+        .mockResolvedValueOnce(invoiceWithAccess)
+        .mockResolvedValueOnce(updatedInvoice);
+      prisma.invoice.updateMany.mockResolvedValueOnce({ count: 1 });
 
       const result = await service.markPaid(
         invoiceId,
@@ -363,16 +372,20 @@ describe('InvoicesService', () => {
         'req-17',
       );
 
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(result).toEqual(updatedInvoice);
-      expect(prisma.invoice.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: invoiceId },
-          data: {
-            status: InvoiceStatus.PAID,
-            paidAt: new Date(paidAtIso),
+      expect(prisma.invoice.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: invoiceId,
+          status: {
+            in: [InvoiceStatus.PENDING, InvoiceStatus.OVERDUE],
           },
-        }),
-      );
+        },
+        data: {
+          status: InvoiceStatus.PAID,
+          paidAt: new Date(paidAtIso),
+        },
+      });
       expect(auditLogger.log).toHaveBeenCalledWith({
         userId: managerActor.id,
         action: 'invoices.mark_paid',
@@ -392,16 +405,22 @@ describe('InvoicesService', () => {
     });
 
     it('marks OVERDUE invoice as PAID using current date when paidAt is omitted', async () => {
-      prisma.invoice.findUnique.mockResolvedValue({
-        ...invoiceWithAccess,
-        status: InvoiceStatus.OVERDUE,
-      });
-      prisma.invoice.update.mockImplementation(
-        async ({ data }: { data: { status: InvoiceStatus; paidAt: Date } }) => ({
+      let capturedPaidAt: Date | undefined;
+      prisma.invoice.findUnique
+        .mockResolvedValueOnce({
+          ...invoiceWithAccess,
+          status: InvoiceStatus.OVERDUE,
+        })
+        .mockImplementationOnce(async () => ({
           ...baseInvoice,
-          status: data.status,
-          paidAt: data.paidAt,
-        }),
+          status: InvoiceStatus.PAID,
+          paidAt: capturedPaidAt!,
+        }));
+      prisma.invoice.updateMany.mockImplementationOnce(
+        async ({ data }: { data: { status: InvoiceStatus; paidAt: Date } }) => {
+          capturedPaidAt = data.paidAt;
+          return { count: 1 };
+        },
       );
 
       const before = Date.now();
@@ -412,6 +431,58 @@ describe('InvoicesService', () => {
       expect(result.paidAt).toBeInstanceOf(Date);
       expect(result.paidAt!.getTime()).toBeGreaterThanOrEqual(before);
       expect(result.paidAt!.getTime()).toBeLessThanOrEqual(after);
+    });
+
+    it('throws ConflictException on concurrent markPaid race without emitting SUCCESS audit log', async () => {
+      prisma.invoice.findUnique
+        .mockResolvedValueOnce(invoiceWithAccess)
+        .mockResolvedValueOnce({
+          status: InvoiceStatus.PAID,
+          billingMonth: '2026-12',
+        });
+      prisma.invoice.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.markPaid(invoiceId, {}, managerActor, 'req-race-1'),
+      ).rejects.toThrow(ConflictException);
+
+      expect(auditLogger.log).toHaveBeenCalledTimes(1);
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'invoices.mark_paid',
+          status: 'FAILURE',
+          metadata: expect.objectContaining({
+            currentStatus: InvoiceStatus.PAID,
+            reason: 'invoice_already_paid',
+          }),
+        }),
+      );
+    });
+
+    it('throws BadRequestException on concurrent cancel race without emitting SUCCESS audit log', async () => {
+      prisma.invoice.findUnique
+        .mockResolvedValueOnce(invoiceWithAccess)
+        .mockResolvedValueOnce({
+          status: InvoiceStatus.CANCELLED,
+          billingMonth: '2026-12',
+        });
+      prisma.invoice.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.markPaid(invoiceId, {}, ownerActor, 'req-race-2'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(auditLogger.log).toHaveBeenCalledTimes(1);
+      expect(auditLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'invoices.mark_paid',
+          status: 'FAILURE',
+          metadata: expect.objectContaining({
+            currentStatus: InvoiceStatus.CANCELLED,
+            reason: 'invoice_cancelled',
+          }),
+        }),
+      );
     });
   });
 });

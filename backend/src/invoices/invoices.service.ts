@@ -322,78 +322,142 @@ export class InvoicesService {
       );
     }
 
-    const invoice = await this.prisma.invoice.findUnique({
-      where: { id },
-      select: INVOICE_WITH_ACCESS_SELECT,
-    });
-
-    if (!invoice) {
-      throw new NotFoundException('Invoice not found');
-    }
-
-    if (!this.hasBuildingAccess(invoice.room.building, actor)) {
-      this.auditLogger.log({
-        userId: actor.id,
-        action: 'invoices.mark_paid',
-        resource: `invoices/${id}`,
-        requestId,
-        status: 'DENIED',
-        metadata: {
-          actorRole: actor.role,
-          buildingId: invoice.room.buildingId,
-          roomId: invoice.roomId,
-          contractId: invoice.contractId,
-          reason: 'building_access_denied',
-        },
-      });
-      throw new ForbiddenException('You do not have access to this invoice');
-    }
-
-    if (invoice.status === InvoiceStatus.CANCELLED) {
-      this.auditLogger.log({
-        userId: actor.id,
-        action: 'invoices.mark_paid',
-        resource: `invoices/${id}`,
-        requestId,
-        status: 'FAILURE',
-        metadata: {
-          billingMonth: invoice.billingMonth,
-          currentStatus: invoice.status,
-          reason: 'invoice_cancelled',
-        },
-      });
-      throw new BadRequestException('Cannot mark a cancelled invoice as paid');
-    }
-
-    if (invoice.status === InvoiceStatus.PAID) {
-      this.auditLogger.log({
-        userId: actor.id,
-        action: 'invoices.mark_paid',
-        resource: `invoices/${id}`,
-        requestId,
-        status: 'FAILURE',
-        metadata: {
-          billingMonth: invoice.billingMonth,
-          currentStatus: invoice.status,
-          reason: 'invoice_already_paid',
-        },
-      });
-      throw new ConflictException('Invoice is already marked as paid');
-    }
-
     const paidAt = dto.paidAt !== undefined ? new Date(dto.paidAt) : new Date();
     if (Number.isNaN(paidAt.getTime())) {
       throw new BadRequestException('paidAt must be a valid ISO date string');
     }
 
-    const updated = await this.prisma.invoice.update({
-      where: { id },
-      data: {
-        status: InvoiceStatus.PAID,
-        paidAt,
+    const { updated, previousStatus } = await this.prisma.$transaction(
+      async (tx) => {
+        const invoice = await tx.invoice.findUnique({
+          where: { id },
+          select: INVOICE_WITH_ACCESS_SELECT,
+        });
+
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found');
+        }
+
+        if (!this.hasBuildingAccess(invoice.room.building, actor)) {
+          this.auditLogger.log({
+            userId: actor.id,
+            action: 'invoices.mark_paid',
+            resource: `invoices/${id}`,
+            requestId,
+            status: 'DENIED',
+            metadata: {
+              actorRole: actor.role,
+              buildingId: invoice.room.buildingId,
+              roomId: invoice.roomId,
+              contractId: invoice.contractId,
+              reason: 'building_access_denied',
+            },
+          });
+          throw new ForbiddenException('You do not have access to this invoice');
+        }
+
+        if (invoice.status === InvoiceStatus.CANCELLED) {
+          this.auditLogger.log({
+            userId: actor.id,
+            action: 'invoices.mark_paid',
+            resource: `invoices/${id}`,
+            requestId,
+            status: 'FAILURE',
+            metadata: {
+              billingMonth: invoice.billingMonth,
+              currentStatus: invoice.status,
+              reason: 'invoice_cancelled',
+            },
+          });
+          throw new BadRequestException(
+            'Cannot mark a cancelled invoice as paid',
+          );
+        }
+
+        if (invoice.status === InvoiceStatus.PAID) {
+          this.auditLogger.log({
+            userId: actor.id,
+            action: 'invoices.mark_paid',
+            resource: `invoices/${id}`,
+            requestId,
+            status: 'FAILURE',
+            metadata: {
+              billingMonth: invoice.billingMonth,
+              currentStatus: invoice.status,
+              reason: 'invoice_already_paid',
+            },
+          });
+          throw new ConflictException('Invoice is already marked as paid');
+        }
+
+        const updateResult = await tx.invoice.updateMany({
+          where: {
+            id,
+            status: {
+              in: [InvoiceStatus.PENDING, InvoiceStatus.OVERDUE],
+            },
+          },
+          data: {
+            status: InvoiceStatus.PAID,
+            paidAt,
+          },
+        });
+
+        if (updateResult.count === 0) {
+          const current = await tx.invoice.findUnique({
+            where: { id },
+            select: { status: true, billingMonth: true },
+          });
+
+          if (!current) {
+            throw new NotFoundException('Invoice not found');
+          }
+
+          if (current.status === InvoiceStatus.CANCELLED) {
+            this.auditLogger.log({
+              userId: actor.id,
+              action: 'invoices.mark_paid',
+              resource: `invoices/${id}`,
+              requestId,
+              status: 'FAILURE',
+              metadata: {
+                billingMonth: current.billingMonth,
+                currentStatus: current.status,
+                reason: 'invoice_cancelled',
+              },
+            });
+            throw new BadRequestException(
+              'Cannot mark a cancelled invoice as paid',
+            );
+          }
+
+          this.auditLogger.log({
+            userId: actor.id,
+            action: 'invoices.mark_paid',
+            resource: `invoices/${id}`,
+            requestId,
+            status: 'FAILURE',
+            metadata: {
+              billingMonth: current.billingMonth,
+              currentStatus: current.status,
+              reason: 'invoice_already_paid',
+            },
+          });
+          throw new ConflictException('Invoice is already marked as paid');
+        }
+
+        const nextInvoice = await tx.invoice.findUnique({
+          where: { id },
+          select: INVOICE_SELECT,
+        });
+
+        if (!nextInvoice) {
+          throw new NotFoundException('Invoice not found');
+        }
+
+        return { updated: nextInvoice, previousStatus: invoice.status };
       },
-      select: INVOICE_SELECT,
-    });
+    );
 
     this.auditLogger.log({
       userId: actor.id,
@@ -406,7 +470,7 @@ export class InvoicesService {
         roomId: updated.roomId,
         contractId: updated.contractId,
         billingMonth: updated.billingMonth,
-        previousStatus: invoice.status,
+        previousStatus,
         totalAmount: updated.totalAmount.toFixed(2),
         paidAt: paidAt.toISOString(),
       },

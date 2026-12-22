@@ -8,6 +8,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import { UserRole } from '@prisma/client';
 import { Queue, QueueEvents } from 'bullmq';
+import { PinoLogger } from 'nestjs-pino';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { AuditLoggerService } from '../common/logger/audit-logger.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -76,6 +77,28 @@ export function formatBillingMonth(date: Date = new Date()): string {
   return `${year}-${month}`;
 }
 
+export function formatPreviousBillingMonth(date: Date = new Date()): string {
+  const previousMonth = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1),
+  );
+  return formatBillingMonth(previousMonth);
+}
+
+export function getBillingMonthDateRange(billingMonth: string): {
+  monthStart: Date;
+  monthEnd: Date;
+} {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(billingMonth);
+  if (!match) {
+    throw new Error(`Invalid billingMonth format: ${billingMonth}`);
+  }
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const monthStart = new Date(Date.UTC(year, monthIndex, 1));
+  const monthEnd = new Date(Date.UTC(year, monthIndex + 1, 0));
+  return { monthStart, monthEnd };
+}
+
 @Injectable()
 export class BillingService implements OnModuleDestroy {
   private queueEvents?: QueueEvents;
@@ -86,12 +109,16 @@ export class BillingService implements OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly auditLogger: AuditLoggerService,
-  ) {}
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(BillingService.name);
+  }
 
   async onModuleDestroy(): Promise<void> {
     if (this.queueEvents) {
-      await this.queueEvents.close();
+      const queueEvents = this.queueEvents;
       this.queueEvents = undefined;
+      await queueEvents.close();
     }
   }
 
@@ -213,8 +240,9 @@ export class BillingService implements OnModuleDestroy {
         : 'billing';
 
     try {
+      const queueEvents = await this.getQueueEvents();
       const result = await job.waitUntilFinished(
-        this.getQueueEvents(),
+        queueEvents,
         JOB_WAIT_TIMEOUT_MS,
       );
 
@@ -277,13 +305,34 @@ export class BillingService implements OnModuleDestroy {
     }
   }
 
-  private getQueueEvents(): QueueEvents {
+  private async getQueueEvents(): Promise<QueueEvents> {
     if (!this.queueEvents) {
-      this.queueEvents = new QueueEvents(BILLING_QUEUE_NAME, {
+      const queueEvents = new QueueEvents(BILLING_QUEUE_NAME, {
         connection: buildRedisConnectionOptions(this.configService),
       });
+      queueEvents.on('error', (error: unknown) => {
+        this.logger.error(
+          {
+            logType: 'billing_queue_events',
+            queue: BILLING_QUEUE_NAME,
+            errorMessage:
+              error instanceof Error ? error.message : String(error),
+          },
+          'billing_queue_events_error',
+        );
+      });
+      this.queueEvents = queueEvents;
     }
-    return this.queueEvents;
+
+    try {
+      await this.queueEvents.waitUntilReady();
+      return this.queueEvents;
+    } catch (error: unknown) {
+      const failedQueueEvents = this.queueEvents;
+      this.queueEvents = undefined;
+      await failedQueueEvents.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   private isWaitTimeoutError(error: unknown): boolean {

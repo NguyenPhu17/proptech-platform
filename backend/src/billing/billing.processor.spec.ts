@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ContractStatus, InvoiceStatus, Prisma, UserRole } from '@prisma/client';
-import { Job, Queue } from 'bullmq';
+import { Job, Queue, QueueEvents } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 import { AuditLoggerService } from '../common/logger/audit-logger.service';
@@ -13,7 +13,17 @@ import {
   BillingJobData,
   BillingJobResult,
   BillingService,
+  formatPreviousBillingMonth,
+  getBillingMonthDateRange,
 } from './billing.service';
+
+jest.mock('bullmq', () => {
+  const actual = jest.requireActual('bullmq');
+  return {
+    ...actual,
+    QueueEvents: jest.fn(),
+  };
+});
 
 interface StoredInvoice {
   contractId: string;
@@ -233,7 +243,11 @@ describe('BillingProcessor', () => {
 
     expect(prisma.contract.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: ContractStatus.ACTIVE },
+        where: {
+          status: ContractStatus.ACTIVE,
+          startDate: { lte: new Date('2026-12-31T00:00:00.000Z') },
+          endDate: { gte: new Date('2026-12-01T00:00:00.000Z') },
+        },
       }),
     );
 
@@ -467,9 +481,49 @@ describe('BillingProcessor', () => {
     expect(result.skippedCount).toBe(0);
     expect(result.failedCount).toBe(0);
   });
+
+  it('defaults scheduled jobs without billingMonth to the previous month and filters overlapping contracts', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-05-01T02:00:00.000Z'));
+      prisma.contract.findMany.mockResolvedValue([]);
+
+      const result = await processor.process(
+        makeJob('job-scheduled-may', {
+          source: 'scheduled',
+        }),
+      );
+
+      expect(result.billingMonth).toBe('2026-04');
+      expect(prisma.contract.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: ContractStatus.ACTIVE,
+            startDate: { lte: new Date('2026-04-30T00:00:00.000Z') },
+            endDate: { gte: new Date('2026-04-01T00:00:00.000Z') },
+          },
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('computes previous billing month across year boundaries and leap-year date ranges accurately', () => {
+    expect(
+      formatPreviousBillingMonth(new Date('2026-01-01T02:00:00.000Z')),
+    ).toBe('2025-12');
+    expect(
+      formatPreviousBillingMonth(new Date('2026-03-31T23:59:59.000Z')),
+    ).toBe('2026-02');
+    expect(getBillingMonthDateRange('2024-02')).toEqual({
+      monthStart: new Date('2024-02-01T00:00:00.000Z'),
+      monthEnd: new Date('2024-02-29T00:00:00.000Z'),
+    });
+  });
 });
 
-describe('BillingService RBAC scoping', () => {
+describe('BillingService RBAC scoping and QueueEvents safety', () => {
   const createdAt = new Date('2026-01-01T00:00:00.000Z');
   const buildingId = '11111111-1111-4111-8111-111111111111';
 
@@ -495,6 +549,10 @@ describe('BillingService RBAC scoping', () => {
     createdAt,
   };
 
+  beforeEach(() => {
+    (QueueEvents as unknown as jest.Mock).mockReset();
+  });
+
   it('throws 404 when buildingId does not exist and 403 when outside scope', async () => {
     const queue = { add: jest.fn() };
     const prisma = {
@@ -512,12 +570,19 @@ describe('BillingService RBAC scoping', () => {
     };
     const configService = { get: jest.fn(() => 0) };
     const auditLogger = { log: jest.fn() };
+    const logger = {
+      setContext: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    };
 
     const service = new BillingService(
       queue as unknown as Queue<BillingJobData, BillingJobResult>,
       prisma as unknown as PrismaService,
       configService as unknown as ConfigService,
       auditLogger as unknown as AuditLoggerService,
+      logger as unknown as PinoLogger,
     );
 
     await expect(
@@ -537,5 +602,169 @@ describe('BillingService RBAC scoping', () => {
     ).rejects.toThrow(ForbiddenException);
 
     expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('attaches error listener, awaits waitUntilReady before waitUntilFinished, and closes on destroy', async () => {
+    const events: Record<string, (err: unknown) => void> = {};
+    const callOrder: string[] = [];
+
+    const mockQueueEventsInstance: {
+      on: jest.Mock;
+      waitUntilReady: jest.Mock;
+      close: jest.Mock;
+    } = {
+      on: jest.fn((event: string, handler: (err: unknown) => void) => {
+        events[event] = handler;
+        return mockQueueEventsInstance;
+      }),
+      waitUntilReady: jest.fn(async () => {
+        callOrder.push('waitUntilReady');
+      }),
+      close: jest.fn(async () => {
+        callOrder.push('close');
+      }),
+    };
+    (QueueEvents as unknown as jest.Mock).mockImplementation(
+      () => mockQueueEventsInstance,
+    );
+
+    const mockJob = {
+      id: 'job-1',
+      waitUntilFinished: jest.fn(async () => {
+        callOrder.push('waitUntilFinished');
+        return {
+          jobId: 'job-1',
+          billingMonth: '2026-04',
+          createdCount: 2,
+          skippedCount: 0,
+          failedCount: 0,
+          durationMs: 12,
+        };
+      }),
+    };
+
+    const queue = { add: jest.fn().mockResolvedValue(mockJob) };
+    const prisma = {
+      building: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: buildingId,
+          ownerId: ownerActor.id,
+          managers: [],
+        }),
+        findMany: jest.fn(),
+      },
+    };
+    const configService = {
+      get: jest.fn((key: string, defaultValue?: unknown) => defaultValue),
+    };
+    const auditLogger = { log: jest.fn() };
+    const logger = {
+      setContext: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    };
+
+    const service = new BillingService(
+      queue as unknown as Queue<BillingJobData, BillingJobResult>,
+      prisma as unknown as PrismaService,
+      configService as unknown as ConfigService,
+      auditLogger as unknown as AuditLoggerService,
+      logger as unknown as PinoLogger,
+    );
+
+    const response = await service.runBilling(
+      { billingMonth: '2026-04', buildingId },
+      ownerActor,
+      'req-3',
+    );
+
+    expect(response.status).toBe('COMPLETED');
+    expect(mockQueueEventsInstance.on).toHaveBeenCalledWith(
+      'error',
+      expect.any(Function),
+    );
+    expect(callOrder).toEqual(['waitUntilReady', 'waitUntilFinished']);
+
+    events.error(new Error('Redis connection lost'));
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        logType: 'billing_queue_events',
+        queue: 'billing',
+        errorMessage: 'Redis connection lost',
+      }),
+      'billing_queue_events_error',
+    );
+
+    await service.onModuleDestroy();
+    expect(mockQueueEventsInstance.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes and resets QueueEvents when waitUntilReady rejects', async () => {
+    const mockQueueEventsInstance = {
+      on: jest.fn().mockReturnThis(),
+      waitUntilReady: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('Redis unavailable'))
+        .mockResolvedValueOnce(undefined),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    (QueueEvents as unknown as jest.Mock).mockImplementation(
+      () => mockQueueEventsInstance,
+    );
+
+    const queue = {
+      add: jest.fn().mockResolvedValue({
+        id: 'job-2',
+        waitUntilFinished: jest.fn().mockResolvedValue({
+          jobId: 'job-2',
+          billingMonth: '2026-04',
+          createdCount: 0,
+          skippedCount: 0,
+          failedCount: 0,
+          durationMs: 1,
+        }),
+      }),
+    };
+    const prisma = {
+      building: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: buildingId,
+          ownerId: ownerActor.id,
+          managers: [],
+        }),
+      },
+    };
+    const configService = {
+      get: jest.fn((key: string, defaultValue?: unknown) => defaultValue),
+    };
+    const auditLogger = { log: jest.fn() };
+    const logger = {
+      setContext: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    };
+
+    const service = new BillingService(
+      queue as unknown as Queue<BillingJobData, BillingJobResult>,
+      prisma as unknown as PrismaService,
+      configService as unknown as ConfigService,
+      auditLogger as unknown as AuditLoggerService,
+      logger as unknown as PinoLogger,
+    );
+
+    await expect(
+      service.runBilling({ billingMonth: '2026-04', buildingId }, ownerActor, 'req-4'),
+    ).rejects.toThrow('Redis unavailable');
+    expect(mockQueueEventsInstance.close).toHaveBeenCalledTimes(1);
+
+    const second = await service.runBilling(
+      { billingMonth: '2026-04', buildingId },
+      ownerActor,
+      'req-5',
+    );
+    expect(second.status).toBe('COMPLETED');
+    expect(QueueEvents).toHaveBeenCalledTimes(2);
   });
 });

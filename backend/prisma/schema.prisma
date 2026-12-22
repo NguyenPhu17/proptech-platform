@@ -215,6 +215,7 @@ model Invoice {
   @@index([roomId])
   @@index([billingMonth])
   @@index([status])
+  @@index([status, dueDate])
   @@map("invoices")
 }
 

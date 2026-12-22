@@ -10,6 +10,8 @@ import {
   BillingJobData,
   BillingJobResult,
   formatBillingMonth,
+  formatPreviousBillingMonth,
+  getBillingMonthDateRange,
 } from './billing.service';
 
 type ContractBillingOutcome =
@@ -35,7 +37,11 @@ export class BillingProcessor extends WorkerHost {
   ): Promise<BillingJobResult> {
     const startedAt = Date.now();
     const jobId = String(job.id ?? 'unknown');
-    const billingMonth = job.data.billingMonth ?? formatBillingMonth();
+    const billingMonth =
+      job.data.billingMonth ??
+      (job.data.source === 'scheduled'
+        ? formatPreviousBillingMonth()
+        : formatBillingMonth());
     const serviceFee =
       job.data.serviceFee ??
       this.configService.get<number>('DEFAULT_SERVICE_FEE', 0);
@@ -65,8 +71,12 @@ export class BillingProcessor extends WorkerHost {
       );
     }
 
+    const { monthStart, monthEnd } = getBillingMonthDateRange(billingMonth);
+
     const contractWhere: Prisma.ContractWhereInput = {
       status: ContractStatus.ACTIVE,
+      startDate: { lte: monthEnd },
+      endDate: { gte: monthStart },
       ...(job.data.buildingId !== undefined
         ? { room: { buildingId: job.data.buildingId } }
         : job.data.buildingIds !== undefined

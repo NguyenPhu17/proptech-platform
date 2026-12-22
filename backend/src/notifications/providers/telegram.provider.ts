@@ -4,6 +4,13 @@ import { ConfigService } from '@nestjs/config';
 const TELEGRAM_API_BASE_URL = 'https://api.telegram.org';
 const TELEGRAM_REQUEST_TIMEOUT_MS = 10_000;
 
+export class TelegramConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TelegramConfigError';
+  }
+}
+
 interface TelegramApiResponse {
   ok?: boolean;
   description?: string;
@@ -16,7 +23,7 @@ export class TelegramProvider {
   async sendMessage(chatId: string, text: string): Promise<void> {
     const token = this.configService.get<string>('TELEGRAM_BOT_TOKEN')?.trim();
     if (!token) {
-      throw new Error('TELEGRAM_BOT_TOKEN is not configured');
+      throw new TelegramConfigError('TELEGRAM_BOT_TOKEN is not configured');
     }
 
     const normalizedChatId = chatId.trim();

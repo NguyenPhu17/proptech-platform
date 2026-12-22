@@ -5,7 +5,7 @@ import {
   NotificationChannel,
   NotificationStatus,
 } from '@prisma/client';
-import { Job } from 'bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -17,9 +17,13 @@ import {
   SEND_NOTIFICATION_JOB_NAME,
   SendNotificationJobData,
 } from './notifications.service';
-import { TelegramProvider } from './providers/telegram.provider';
+import {
+  TelegramConfigError,
+  TelegramProvider,
+} from './providers/telegram.provider';
 
 const MILLISECONDS_PER_DAY = 86_400_000;
+const REMINDER_COOLDOWN_DAYS = 3;
 
 const REASON_LABELS: Record<NotificationReason, string> = {
   INVOICE_CREATED: 'New Invoice Issued',
@@ -32,6 +36,7 @@ export interface ReminderScanResult {
   markedOverdueCount: number;
   dueSoonCount: number;
   overdueCount: number;
+  skippedRecentCount: number;
   enqueuedJobsCount: number;
   failedEnqueueCount: number;
   durationMs: number;
@@ -191,6 +196,10 @@ export class NotificationsProcessor extends WorkerHost {
     const roomLabel = `${invoice.room.building.name} - ${invoice.room.code}`;
     const dueDateStr = invoice.dueDate.toISOString().slice(0, 10);
     const totalAmountStr = invoice.totalAmount.toFixed(2);
+    const closingMessage =
+      reason === 'OVERDUE'
+        ? 'This invoice is past its due date. Please arrange payment as soon as possible. Thank you.'
+        : 'Please arrange payment before the due date. Thank you.';
     const body = [
       `Hello ${tenant.fullName},`,
       '',
@@ -201,7 +210,7 @@ export class NotificationsProcessor extends WorkerHost {
       `Due Date: ${dueDateStr}`,
       `Status: ${invoice.status}`,
       '',
-      'Please arrange payment before the due date. Thank you.',
+      closingMessage,
     ].join('\n');
 
     const sentAt = new Date();
@@ -235,6 +244,7 @@ export class NotificationsProcessor extends WorkerHost {
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
+      const isConfigError = error instanceof TelegramConfigError;
 
       await this.prisma.notificationLog.create({
         data: {
@@ -257,10 +267,15 @@ export class NotificationsProcessor extends WorkerHost {
           attempt,
           reason,
           recipient,
+          retryable: !isConfigError,
           errorMessage,
         },
         'notification_send_failed',
       );
+
+      if (isConfigError) {
+        throw new UnrecoverableError(errorMessage);
+      }
 
       throw error;
     }
@@ -323,8 +338,32 @@ export class NotificationsProcessor extends WorkerHost {
       orderBy: { dueDate: 'asc' },
     });
 
+    const cooldownSinceUtc = new Date(
+      startOfTodayUtc.getTime() -
+        (REMINDER_COOLDOWN_DAYS - 1) * MILLISECONDS_PER_DAY,
+    );
+    const invoiceIds = invoicesToNotify.map((invoice) => invoice.id);
+    const recentlySentInvoiceIds = new Set<string>();
+
+    if (invoiceIds.length > 0) {
+      const recentLogs = await this.prisma.notificationLog.findMany({
+        where: {
+          invoiceId: { in: invoiceIds },
+          channel: NotificationChannel.TELEGRAM,
+          status: NotificationStatus.SENT,
+          sentAt: { gte: cooldownSinceUtc },
+        },
+        select: { invoiceId: true },
+      });
+
+      for (const log of recentLogs) {
+        recentlySentInvoiceIds.add(log.invoiceId);
+      }
+    }
+
     let dueSoonCount = 0;
     let overdueCount = 0;
+    let skippedRecentCount = 0;
     let enqueuedJobsCount = 0;
     let failedEnqueueCount = 0;
 
@@ -335,6 +374,11 @@ export class NotificationsProcessor extends WorkerHost {
         overdueCount += 1;
       } else {
         dueSoonCount += 1;
+      }
+
+      if (recentlySentInvoiceIds.has(invoice.id)) {
+        skippedRecentCount += 1;
+        continue;
       }
 
       try {
@@ -369,6 +413,7 @@ export class NotificationsProcessor extends WorkerHost {
       markedOverdueCount: overdueUpdate.count,
       dueSoonCount,
       overdueCount,
+      skippedRecentCount,
       enqueuedJobsCount,
       failedEnqueueCount,
       durationMs,

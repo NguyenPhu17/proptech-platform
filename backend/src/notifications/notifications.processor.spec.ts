@@ -5,7 +5,7 @@ import {
   NotificationStatus,
   Prisma,
 } from '@prisma/client';
-import { Job, Queue } from 'bullmq';
+import { Job, Queue, UnrecoverableError } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsProcessor } from './notifications.processor';
@@ -19,15 +19,37 @@ import {
   REMINDER_SCHEDULER_ID,
   SEND_NOTIFICATION_JOB_NAME,
   SendNotificationJobData,
+  buildNotificationJobId,
 } from './notifications.service';
-import { TelegramProvider } from './providers/telegram.provider';
+import {
+  TelegramConfigError,
+  TelegramProvider,
+} from './providers/telegram.provider';
 
 describe('NotificationsService', () => {
-  it('enqueues TELEGRAM job with exponential backoff when tenant has telegramChatId', async () => {
-    const add = jest.fn().mockResolvedValueOnce({ id: 'job-tg-1' });
-    const service = new NotificationsService({
-      add,
-    } as unknown as Queue<NotificationJobData>);
+  const makeLogger = () => ({
+    setContext: jest.fn(),
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+  });
+
+  const makeConfig = (token?: string) =>
+    ({
+      get: jest.fn((key: string) => {
+        if (key === 'TELEGRAM_BOT_TOKEN') return token;
+        return undefined;
+      }),
+    }) as unknown as ConfigService;
+
+  it('enqueues TELEGRAM job with deterministic jobId and exponential backoff when tenant has telegramChatId', async () => {
+    const add = jest.fn().mockResolvedValueOnce({ id: 'invoice-created-inv-1' });
+    const logger = makeLogger();
+    const service = new NotificationsService(
+      { add } as unknown as Queue<NotificationJobData>,
+      makeConfig('bot-token-123'),
+      logger as unknown as PinoLogger,
+    );
 
     const result = await service.enqueueInvoiceNotifications({
       invoiceId: 'inv-1',
@@ -37,7 +59,7 @@ describe('NotificationsService', () => {
     });
 
     expect(result.enqueuedChannels).toEqual([NotificationChannel.TELEGRAM]);
-    expect(result.jobIds).toEqual(['job-tg-1']);
+    expect(result.jobIds).toEqual(['invoice-created-inv-1']);
     expect(add).toHaveBeenCalledTimes(1);
     expect(add).toHaveBeenCalledWith(
       SEND_NOTIFICATION_JOB_NAME,
@@ -48,6 +70,7 @@ describe('NotificationsService', () => {
         billingMonth: '2026-12',
       },
       expect.objectContaining({
+        jobId: 'invoice-created-inv-1',
         attempts: expect.any(Number),
         backoff: expect.objectContaining({
           type: 'exponential',
@@ -61,11 +84,79 @@ describe('NotificationsService', () => {
     );
   });
 
+  it('uses deterministic daily jobId for DUE_SOON and OVERDUE reminders', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-12-22T08:00:00.000Z'));
+      const add = jest
+        .fn()
+        .mockResolvedValueOnce({ id: 'reminder-inv-9-OVERDUE-2026-12-22' });
+      const service = new NotificationsService(
+        { add } as unknown as Queue<NotificationJobData>,
+        makeConfig('bot-token-123'),
+        makeLogger() as unknown as PinoLogger,
+      );
+
+      await service.enqueueInvoiceNotifications({
+        invoiceId: 'inv-9',
+        reason: 'OVERDUE',
+        tenantTelegramChatId: '123456789',
+      });
+
+      expect(add).toHaveBeenCalledWith(
+        SEND_NOTIFICATION_JOB_NAME,
+        expect.objectContaining({ invoiceId: 'inv-9', reason: 'OVERDUE' }),
+        expect.objectContaining({
+          jobId: 'reminder-inv-9-OVERDUE-2026-12-22',
+        }),
+      );
+      expect(
+        buildNotificationJobId(
+          'inv-9',
+          'DUE_SOON',
+          new Date('2026-12-22T23:59:59.000Z'),
+        ),
+      ).toBe('reminder-inv-9-DUE_SOON-2026-12-22');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('skips enqueue and logs warning once when TELEGRAM_BOT_TOKEN is missing or empty', async () => {
+    const add = jest.fn();
+    const logger = makeLogger();
+    const service = new NotificationsService(
+      { add } as unknown as Queue<NotificationJobData>,
+      makeConfig('   '),
+      logger as unknown as PinoLogger,
+    );
+
+    const result = await service.enqueueInvoiceNotifications({
+      invoiceId: 'inv-3',
+      reason: 'OVERDUE',
+      tenantTelegramChatId: '123456789',
+    });
+
+    expect(result.enqueuedChannels).toEqual([]);
+    expect(result.jobIds).toEqual([]);
+    expect(add).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invoiceId: 'inv-3',
+        status: 'SKIPPED',
+        skipReason: 'telegram_bot_token_missing',
+      }),
+      'notification_enqueue_skipped',
+    );
+  });
+
   it('does not enqueue any job when tenant has no telegramChatId', async () => {
     const add = jest.fn();
-    const service = new NotificationsService({
-      add,
-    } as unknown as Queue<NotificationJobData>);
+    const service = new NotificationsService(
+      { add } as unknown as Queue<NotificationJobData>,
+      makeConfig('bot-token-123'),
+      makeLogger() as unknown as PinoLogger,
+    );
 
     const result = await service.enqueueInvoiceNotifications({
       invoiceId: 'inv-2',
@@ -89,6 +180,7 @@ describe('NotificationsProcessor', () => {
     };
     notificationLog: {
       create: jest.Mock;
+      findMany: jest.Mock;
     };
   };
   let configService: { get: jest.Mock };
@@ -128,6 +220,7 @@ describe('NotificationsProcessor', () => {
       },
       notificationLog: {
         create: jest.fn().mockResolvedValue({ id: 'log-1' }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
     configService = {
@@ -193,6 +286,9 @@ describe('NotificationsProcessor', () => {
       '987654321',
       expect.stringContaining('Payment Overdue'),
     );
+    const sentBody = telegramProvider.sendMessage.mock.calls[0][1] as string;
+    expect(sentBody).not.toContain('Please arrange payment before the due date');
+    expect(sentBody).toContain('past its due date');
     expect(prisma.notificationLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         invoiceId: baseInvoice.id,
@@ -358,7 +454,57 @@ describe('NotificationsProcessor', () => {
     );
   });
 
-  it('marks past-due PENDING invoices as OVERDUE and enqueues reminders for DUE_SOON and OVERDUE invoices', async () => {
+  it('throws UnrecoverableError without retrying when TELEGRAM_BOT_TOKEN is missing', async () => {
+    prisma.invoice.findUnique.mockResolvedValue(baseInvoice);
+    telegramProvider.sendMessage.mockRejectedValueOnce(
+      new TelegramConfigError('TELEGRAM_BOT_TOKEN is not configured'),
+    );
+
+    await expect(
+      processor.process(
+        makeSendJob('job-no-token', {
+          invoiceId: baseInvoice.id,
+          channel: NotificationChannel.TELEGRAM,
+          reason: 'DUE_SOON',
+        }),
+      ),
+    ).rejects.toThrow(UnrecoverableError);
+
+    expect(prisma.notificationLog.create).toHaveBeenCalledTimes(1);
+    expect(prisma.notificationLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        invoiceId: baseInvoice.id,
+        status: NotificationStatus.FAILED,
+        errorMessage: 'TELEGRAM_BOT_TOKEN is not configured',
+      }),
+    });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: 'job-no-token',
+        status: NotificationStatus.FAILED,
+        retryable: false,
+      }),
+      'notification_send_failed',
+    );
+  });
+
+  it('uses pre-due wording for DUE_SOON notifications', async () => {
+    prisma.invoice.findUnique.mockResolvedValue(baseInvoice);
+
+    await processor.process(
+      makeSendJob('job-due-soon', {
+        invoiceId: baseInvoice.id,
+        channel: NotificationChannel.TELEGRAM,
+        reason: 'DUE_SOON',
+      }),
+    );
+
+    const sentBody = telegramProvider.sendMessage.mock.calls[0][1] as string;
+    expect(sentBody).toContain('Payment Due Soon');
+    expect(sentBody).toContain('Please arrange payment before the due date');
+  });
+
+  it('marks past-due PENDING invoices as OVERDUE, skips recently notified invoices, and enqueues eligible reminders', async () => {
     prisma.invoice.updateMany.mockResolvedValue({ count: 2 });
     prisma.invoice.findMany.mockResolvedValue([
       {
@@ -368,11 +514,20 @@ describe('NotificationsProcessor', () => {
         contract: { tenant: { telegramChatId: '111222' } },
       },
       {
+        id: 'inv-recently-sent',
+        billingMonth: '2026-11',
+        status: InvoiceStatus.OVERDUE,
+        contract: { tenant: { telegramChatId: '333444' } },
+      },
+      {
         id: 'inv-overdue',
         billingMonth: '2026-11',
         status: InvoiceStatus.OVERDUE,
         contract: { tenant: { telegramChatId: null } },
       },
+    ]);
+    prisma.notificationLog.findMany.mockResolvedValueOnce([
+      { invoiceId: 'inv-recently-sent' },
     ]);
 
     const scanJob = {
@@ -390,6 +545,15 @@ describe('NotificationsProcessor', () => {
       },
       data: { status: InvoiceStatus.OVERDUE },
     });
+    expect(prisma.notificationLog.findMany).toHaveBeenCalledWith({
+      where: {
+        invoiceId: { in: ['inv-due-soon', 'inv-recently-sent', 'inv-overdue'] },
+        channel: NotificationChannel.TELEGRAM,
+        status: NotificationStatus.SENT,
+        sentAt: { gte: expect.any(Date) },
+      },
+      select: { invoiceId: true },
+    });
 
     expect(notificationsService.enqueueInvoiceNotifications).toHaveBeenCalledWith(
       {
@@ -398,6 +562,11 @@ describe('NotificationsProcessor', () => {
         reason: 'DUE_SOON',
         tenantTelegramChatId: '111222',
       },
+    );
+    expect(
+      notificationsService.enqueueInvoiceNotifications,
+    ).not.toHaveBeenCalledWith(
+      expect.objectContaining({ invoiceId: 'inv-recently-sent' }),
     );
     expect(notificationsService.enqueueInvoiceNotifications).toHaveBeenCalledWith(
       {
@@ -412,7 +581,8 @@ describe('NotificationsProcessor', () => {
         jobId: 'scan-1',
         markedOverdueCount: 2,
         dueSoonCount: 1,
-        overdueCount: 1,
+        overdueCount: 2,
+        skippedRecentCount: 1,
         enqueuedJobsCount: 1,
         failedEnqueueCount: 0,
       }),
@@ -466,11 +636,14 @@ describe('NotificationsScheduler', () => {
 });
 
 describe('TelegramProvider config validation', () => {
-  it('throws clear error when TELEGRAM_BOT_TOKEN is missing', async () => {
+  it('throws TelegramConfigError when TELEGRAM_BOT_TOKEN is missing', async () => {
     const provider = new TelegramProvider({
       get: jest.fn(() => undefined),
     } as unknown as ConfigService);
 
+    await expect(provider.sendMessage('12345', 'Hello')).rejects.toThrow(
+      TelegramConfigError,
+    );
     await expect(provider.sendMessage('12345', 'Hello')).rejects.toThrow(
       'TELEGRAM_BOT_TOKEN is not configured',
     );
