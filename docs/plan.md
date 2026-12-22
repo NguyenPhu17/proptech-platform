@@ -9,7 +9,7 @@
 | :--- | :--- | :---: | :--- |
 | **Phase 1** | Monorepo, local infra, Prisma Schema & Migration, Auth (JWT) + RBAC | 4 | Completed |
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
-| **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram/Email) | 3 | Not Started |
+| **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram/Email) | 3 | In Progress |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Not Started |
 | **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | Not Started |
 
@@ -216,7 +216,7 @@
 
 ## Phase 3: Electricity–Water Meter Readings, Idempotent Invoice Generation, Logging & Notifications
 
-### - [ ] `P3-T1` — Electricity–Water Meter Readings Module (`/api/meter-readings`)
+### - [x] `P3-T1` — Electricity–Water Meter Readings Module (`/api/meter-readings`)
 - **Goal:** Implement recording and querying of monthly (`YYYY-MM`) electricity–water meter readings per room, enforcing current reading >= previous reading and `UNIQUE(room_id, billing_month)`.
 - **Dependencies:** `P2-T3`.
 - **Planned files to create/update:**
