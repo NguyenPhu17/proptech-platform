@@ -9,7 +9,7 @@ A PropTech platform for managing chains of rental rooms and serviced apartments:
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS.
 - **Object Storage:** MinIO (S3-compatible), with upload/download via Presigned URLs.
 - **Notifications:** Telegram Bot API.
-- **DevOps:** Docker, Docker Compose, Nginx (HTTPS/TLS), Loki + Promtail, Bash scripts + Cron (Backup/DR to MinIO/S3), GitLab CI + Trivy, Terraform, Ansible.
+- **DevOps:** Docker, Docker Compose, Nginx (HTTPS/TLS), Loki + Promtail, Bash scripts + Cron (Backup/DR to MinIO/S3), GitHub Actions + Trivy, Terraform, Ansible.
 
 ## 3. Mandatory Rules for AI Agents
 1. **Stay strictly within task scope:** Complete only 1 task from `docs/plan.md` per session. Do not refactor unrelated modules or add features outside `docs/spec.md`.

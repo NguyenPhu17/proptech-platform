@@ -11,7 +11,7 @@
 | **Phase 2** | Core CRUD (Buildings, Rooms, Contracts, Users) & MinIO Presigned URLs | 4 | Completed |
 | **Phase 3** | Electricity–water meter readings, Idempotent BullMQ invoice scheduler, Pino JSON Logging & Notifications (Telegram) | 3 | Completed |
 | **Phase 4** | Ticket Workflow (State Machine) & complete React/TS Frontend for 3 roles | 5 | Completed |
-| **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitLab CI+Trivy, Terraform, Ansible) | 5 | In Progress |
+| **Phase 5** | DevOps & Operations (Docker Prod, Nginx TLS, Loki+Promtail, Backup/Restore, GitHub Actions+Trivy, Terraform, Ansible) | 5 | In Progress |
 
 ---
 
@@ -456,18 +456,18 @@
     docker compose -f docker-compose.dev.yml exec postgres psql -U "$POSTGRES_USER" -d proptech_restore_test -c "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;"
     ```
 
-### - [ ] `P5-T4` — CI/CD Pipeline with GitLab CI and Trivy Security Scan (`.gitlab-ci.yml`)
+### - [x] `P5-T4` — CI/CD Pipeline with GitHub Actions and Trivy Security Scan (`.github/workflows/ci-cd.yml`)
 - **Goal:** Create a pipeline that automates code quality checks, Docker image builds, container vulnerability scanning with Trivy, registry pushes, and safe deployments.
 - **Dependencies:** `P5-T1`, `P5-T3`.
 - **Planned files to create/update:**
-  - `.gitlab-ci.yml`
-  - `docs/ci-cd.md` (list of required GitLab CI/CD Variables — without real values)
+  - `.github/workflows/ci-cd.yml`
+  - `docs/ci-cd.md` (list of required GitHub Secrets & Variables — without real values)
 - **Acceptance criteria & verification commands:**
   - Pipeline includes stages: `lint_test` (Prisma validate, lint, typecheck, unit tests for `backend` & `frontend`), `build` (multi-stage images), `security_scan` (Trivy scanning `HIGH,CRITICAL` vulnerabilities with artifact report), `push`, and `deploy`.
-  - Zero hardcoded tokens, passwords, or SSH keys in `.gitlab-ci.yml`.
+  - Zero hardcoded tokens, passwords, or SSH keys in `.github/workflows/ci-cd.yml`.
   - Verification:
     ```bash
-    python3 -c "import yaml; yaml.safe_load(open('.gitlab-ci.yml')); print('YAML valid')"
+    python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci-cd.yml')); print('YAML valid')"
     # Run a local Trivy scan against the built image:
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --severity HIGH,CRITICAL --exit-code 0 proptech-backend:latest
     ```

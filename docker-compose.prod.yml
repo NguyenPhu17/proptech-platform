@@ -104,7 +104,7 @@ services:
     build:
       context: ./backend
       target: migrator
-    image: proptech-backend-migrator:latest
+    image: ${MIGRATOR_IMAGE:-proptech-backend-migrator:latest}
     restart: "no"
     logging: *default-logging
     mem_limit: 512m
@@ -122,7 +122,7 @@ services:
     build:
       context: ./backend
       target: runner
-    image: proptech-backend:latest
+    image: ${BACKEND_IMAGE:-proptech-backend:latest}
     restart: unless-stopped
     init: true
     logging: *default-logging
@@ -183,7 +183,7 @@ services:
       context: ./frontend
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
-    image: proptech-frontend:latest
+    image: ${FRONTEND_IMAGE:-proptech-frontend:latest}
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 64m

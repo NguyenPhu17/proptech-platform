@@ -14,7 +14,7 @@ proptech-platform/
 ├── docs/
 │   ├── spec.md
 │   └── plan.md
-├── .gitlab-ci.yml        # Build, test, Trivy scan, deploy
+├── .github/workflows/ci-cd.yml  # Build, test, Trivy scan, deploy
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
 └── AGENTS.md
@@ -83,5 +83,5 @@ proptech-platform/
 2. **Reverse Proxy:** Nginx sits in front of Frontend/Backend/MinIO with HTTPS/TLS configured.
 3. **Centralized Logging:** Loki + Promtail collect container logs (specifically filterable for BullMQ billing job JSON logs and user audit logs).
 4. **Backup & DR:** `infra/scripts/backup-pg.sh` dumps PostgreSQL (`pg_dump`), compresses with `gzip`, uploads to MinIO/S3, applies retention policies, and schedules via Cron. Accompanied by `infra/scripts/restore-pg.sh` to verify restoration into a clean DB.
-5. **CI/CD & Security Scan:** `.gitlab-ci.yml` runs lint/test, builds Docker images, scans images for vulnerabilities with **Trivy**, pushes to registry, and deploys.
+5. **CI/CD & Security Scan:** `.github/workflows/ci-cd.yml` (GitHub Actions) runs lint/test, builds Docker images, scans images for vulnerabilities with **Trivy**, pushes to GitHub Container Registry (`ghcr.io`), and deploys.
 6. **IaC & Config Management:** `infra/terraform/` provisions server/networking; `infra/ansible/` configures the server (user, UFW firewall, Docker installation, stack deployment).
