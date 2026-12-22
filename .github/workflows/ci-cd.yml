@@ -123,13 +123,22 @@ jobs:
       - name: Build multi-stage Docker images
         env:
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          IMAGE_SOURCE: https://github.com/${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p image-artifacts
-          docker build --target runner -t "proptech-backend:${SHORT_SHA}" ./backend
-          docker build --target migrator -t "proptech-backend-migrator:${SHORT_SHA}" ./backend
+          docker build --target runner \
+            --label "org.opencontainers.image.source=${IMAGE_SOURCE}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "proptech-backend:${SHORT_SHA}" ./backend
+          docker build --target migrator \
+            --label "org.opencontainers.image.source=${IMAGE_SOURCE}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "proptech-backend-migrator:${SHORT_SHA}" ./backend
           docker build --target runner \
             --build-arg "VITE_API_BASE_URL=${VITE_API_BASE_URL}" \
+            --label "org.opencontainers.image.source=${IMAGE_SOURCE}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t "proptech-frontend:${SHORT_SHA}" ./frontend
           docker save -o image-artifacts/backend.tar "proptech-backend:${SHORT_SHA}"
           docker save -o image-artifacts/migrator.tar "proptech-backend-migrator:${SHORT_SHA}"
@@ -285,26 +294,41 @@ jobs:
           docker tag "proptech-backend-migrator:${SHORT_SHA}" "${MIGRATOR_REGISTRY_IMAGE}:${SHORT_SHA}"
           docker tag "proptech-frontend:${SHORT_SHA}" "${FRONTEND_REGISTRY_IMAGE}:${SHORT_SHA}"
 
-          docker push "${BACKEND_REGISTRY_IMAGE}:${SHORT_SHA}"
-          docker push "${MIGRATOR_REGISTRY_IMAGE}:${SHORT_SHA}"
-          docker push "${FRONTEND_REGISTRY_IMAGE}:${SHORT_SHA}"
+          push_with_retry() {
+            local image_ref="$1"
+            local attempt=1
+            local max_attempts=3
+            until docker push "${image_ref}"; do
+              if [ "${attempt}" -ge "${max_attempts}" ]; then
+                echo "ERROR: Failed to push ${image_ref} after ${max_attempts} attempts." >&2
+                return 1
+              fi
+              echo "WARNING: docker push ${image_ref} failed (attempt ${attempt}/${max_attempts}); retrying in 5s..."
+              attempt=$((attempt + 1))
+              sleep 5
+            done
+          }
+
+          push_with_retry "${BACKEND_REGISTRY_IMAGE}:${SHORT_SHA}"
+          push_with_retry "${MIGRATOR_REGISTRY_IMAGE}:${SHORT_SHA}"
+          push_with_retry "${FRONTEND_REGISTRY_IMAGE}:${SHORT_SHA}"
 
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             docker tag "proptech-backend:${SHORT_SHA}" "${BACKEND_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
             docker tag "proptech-backend-migrator:${SHORT_SHA}" "${MIGRATOR_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
             docker tag "proptech-frontend:${SHORT_SHA}" "${FRONTEND_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
-            docker push "${BACKEND_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
-            docker push "${MIGRATOR_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
-            docker push "${FRONTEND_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
+            push_with_retry "${BACKEND_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
+            push_with_retry "${MIGRATOR_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
+            push_with_retry "${FRONTEND_REGISTRY_IMAGE}:${GITHUB_REF_NAME}"
           fi
 
           if [ "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}" ] || [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             docker tag "proptech-backend:${SHORT_SHA}" "${BACKEND_REGISTRY_IMAGE}:latest"
             docker tag "proptech-backend-migrator:${SHORT_SHA}" "${MIGRATOR_REGISTRY_IMAGE}:latest"
             docker tag "proptech-frontend:${SHORT_SHA}" "${FRONTEND_REGISTRY_IMAGE}:latest"
-            docker push "${BACKEND_REGISTRY_IMAGE}:latest"
-            docker push "${MIGRATOR_REGISTRY_IMAGE}:latest"
-            docker push "${FRONTEND_REGISTRY_IMAGE}:latest"
+            push_with_retry "${BACKEND_REGISTRY_IMAGE}:latest"
+            push_with_retry "${MIGRATOR_REGISTRY_IMAGE}:latest"
+            push_with_retry "${FRONTEND_REGISTRY_IMAGE}:latest"
           fi
 
       - name: Log out of registry
