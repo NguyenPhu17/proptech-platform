@@ -15,12 +15,13 @@ import { listRooms } from '../api/rooms.api';
 import { Modal } from '../components/ui/Modal';
 import type { Building, MeterReading, Room } from '../types/models';
 import {
+  BILLING_MONTH_REGEX,
   formatDateTime,
   formatNumber,
   getErrorMessage,
+  toValidBillingMonth,
 } from '../utils/format';
 
-const BILLING_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_METER_VALUE = 9_999_999_999.99;
 
 interface MeterReadingFormState {
@@ -151,6 +152,8 @@ export function MeterReadingsPage() {
     };
   }, []);
 
+  const billingMonthQuery = toValidBillingMonth(billingMonthFilter);
+
   const loadReadings = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
@@ -158,7 +161,7 @@ export function MeterReadingsPage() {
       const data = await listMeterReadings({
         buildingId: buildingFilter || undefined,
         roomId: roomFilter || undefined,
-        billingMonth: billingMonthFilter || undefined,
+        billingMonth: billingMonthQuery,
       });
       setReadings(data);
     } catch (error) {
@@ -166,7 +169,7 @@ export function MeterReadingsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [buildingFilter, roomFilter, billingMonthFilter]);
+  }, [buildingFilter, roomFilter, billingMonthQuery]);
 
   useEffect(() => {
     void loadReadings();

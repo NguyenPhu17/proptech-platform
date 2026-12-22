@@ -11,6 +11,7 @@ import {
   formatDateTime,
   formatNumber,
   getErrorMessage,
+  toValidBillingMonth,
 } from '../../utils/format';
 
 const INVOICE_STATUS_OPTIONS: InvoiceStatus[] = [
@@ -49,12 +50,15 @@ export function TenantInvoicesPage() {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [proofsRefreshKey, setProofsRefreshKey] = useState(0);
 
+  const invoiceMonthQuery = toValidBillingMonth(invoiceMonthFilter);
+  const meterMonthQuery = toValidBillingMonth(meterMonthFilter);
+
   const loadInvoices = useCallback(async () => {
     setIsLoadingInvoices(true);
     setInvoicesError(null);
     try {
       const data = await listInvoices({
-        billingMonth: invoiceMonthFilter || undefined,
+        billingMonth: invoiceMonthQuery,
         status: invoiceStatusFilter || undefined,
       });
       setInvoices(data);
@@ -63,14 +67,14 @@ export function TenantInvoicesPage() {
     } finally {
       setIsLoadingInvoices(false);
     }
-  }, [invoiceMonthFilter, invoiceStatusFilter]);
+  }, [invoiceMonthQuery, invoiceStatusFilter]);
 
   const loadMeterReadings = useCallback(async () => {
     setIsLoadingMeters(true);
     setMetersError(null);
     try {
       const data = await listMeterReadings({
-        billingMonth: meterMonthFilter || undefined,
+        billingMonth: meterMonthQuery,
       });
       setMeterReadings(data);
     } catch (error) {
@@ -80,7 +84,7 @@ export function TenantInvoicesPage() {
     } finally {
       setIsLoadingMeters(false);
     }
-  }, [meterMonthFilter]);
+  }, [meterMonthQuery]);
 
   useEffect(() => {
     void loadInvoices();

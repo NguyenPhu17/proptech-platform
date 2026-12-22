@@ -169,8 +169,11 @@ async function request<T>(
   }
 
   const contentType = response.headers.get('content-type') ?? '';
-  if (!contentType.includes('application/json')) {
-    return undefined as T;
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new ApiError(
+      response.status,
+      `Unexpected response format from server (expected JSON, received ${contentType || 'unknown'}).`,
+    );
   }
 
   const text = await response.text();

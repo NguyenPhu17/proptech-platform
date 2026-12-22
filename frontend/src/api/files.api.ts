@@ -51,12 +51,13 @@ export async function uploadToPresignedUrl(
   uploadUrl: string,
   file: File,
 ): Promise<void> {
+  const normalizedContentType = file.type.trim().toLowerCase();
   let response: Response;
   try {
     response = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
-        'Content-Type': file.type,
+        'Content-Type': normalizedContentType,
       },
       body: file,
     });

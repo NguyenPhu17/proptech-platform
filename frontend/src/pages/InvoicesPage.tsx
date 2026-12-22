@@ -17,14 +17,15 @@ import { PresignedFileUpload } from '../components/files/PresignedFileUpload';
 import { Modal } from '../components/ui/Modal';
 import type { Building, Invoice, InvoiceStatus } from '../types/models';
 import {
+  BILLING_MONTH_REGEX,
   formatCurrencyVnd,
   formatDate,
   formatDateTime,
   formatNumber,
   getErrorMessage,
+  toValidBillingMonth,
 } from '../utils/format';
 
-const BILLING_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_SERVICE_FEE = 999_999_999_999.99;
 
 const INVOICE_STATUS_OPTIONS: InvoiceStatus[] = [
@@ -106,6 +107,7 @@ export function InvoicesPage() {
   }, [buildings]);
 
   const summaryStats = useMemo(() => {
+    let count = 0;
     let paid = 0;
     let pending = 0;
     let overdue = 0;
@@ -114,18 +116,21 @@ export function InvoicesPage() {
     for (const invoice of invoices) {
       const amount = toSafeNumber(invoice.totalAmount);
       if (invoice.status === 'PAID') {
+        count += 1;
         paid += amount;
         total += amount;
       } else if (invoice.status === 'PENDING') {
+        count += 1;
         pending += amount;
         total += amount;
       } else if (invoice.status === 'OVERDUE') {
+        count += 1;
         overdue += amount;
         total += amount;
       }
     }
 
-    return { count: invoices.length, paid, pending, overdue, total };
+    return { count, paid, pending, overdue, total };
   }, [invoices]);
 
   useEffect(() => {
@@ -150,13 +155,15 @@ export function InvoicesPage() {
     };
   }, []);
 
+  const billingMonthQuery = toValidBillingMonth(billingMonthFilter);
+
   const loadInvoices = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
     try {
       const data = await listInvoices({
         buildingId: buildingFilter || undefined,
-        billingMonth: billingMonthFilter || undefined,
+        billingMonth: billingMonthQuery,
         status: statusFilter || undefined,
       });
       setInvoices(data);
@@ -165,7 +172,7 @@ export function InvoicesPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [buildingFilter, billingMonthFilter, statusFilter]);
+  }, [buildingFilter, billingMonthQuery, statusFilter]);
 
   useEffect(() => {
     void loadInvoices();
@@ -898,6 +905,7 @@ export function InvoicesPage() {
                   ownerId={selectedInvoice.id}
                   label="Upload payment proof"
                   description="Attach bank transfer receipt (JPG, PNG, PDF, max 10 MB)."
+                  disabled={selectedInvoice.status === 'CANCELLED'}
                   onUploaded={() => setProofsRefreshKey((prev) => prev + 1)}
                 />
               </div>

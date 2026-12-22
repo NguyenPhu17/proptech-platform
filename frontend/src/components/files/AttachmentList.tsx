@@ -34,6 +34,10 @@ export function AttachmentList({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [fallbackDownload, setFallbackDownload] = useState<{
+    displayName: string;
+    url: string;
+  } | null>(null);
 
   useEffect(() => {
     if (items !== undefined) {
@@ -74,11 +78,39 @@ export function AttachmentList({
 
   const handleOpen = async (attachment: Attachment) => {
     setDownloadError(null);
+    setFallbackDownload(null);
     setDownloadingId(attachment.id);
+
+    const previewWindow = window.open('', '_blank');
+    if (previewWindow) {
+      previewWindow.opener = null;
+    }
+
     try {
       const response = await presignDownload(attachment.id);
-      window.open(response.downloadUrl, '_blank', 'noopener,noreferrer');
+      if (previewWindow && !previewWindow.closed) {
+        previewWindow.location.replace(response.downloadUrl);
+        return;
+      }
+
+      const displayName = getObjectKeyDisplayName(attachment.objectKey);
+      const anchor = document.createElement('a');
+      anchor.href = response.downloadUrl;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+
+      setFallbackDownload({
+        displayName,
+        url: response.downloadUrl,
+      });
     } catch (error) {
+      if (previewWindow && !previewWindow.closed) {
+        previewWindow.close();
+      }
       setDownloadError(
         getErrorMessage(error, 'Failed to generate download link.'),
       );
@@ -115,6 +147,33 @@ export function AttachmentList({
           className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
         >
           {downloadError}
+        </div>
+      )}
+
+      {fallbackDownload && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+        >
+          <span>
+            Popup was blocked by your browser. If the file did not open,{' '}
+            <a
+              href={fallbackDownload.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold underline hover:text-amber-950"
+            >
+              open {fallbackDownload.displayName}
+            </a>
+            .
+          </span>
+          <button
+            type="button"
+            onClick={() => setFallbackDownload(null)}
+            className="font-medium text-amber-900 hover:underline"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

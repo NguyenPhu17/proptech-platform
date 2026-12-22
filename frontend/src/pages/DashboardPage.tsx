@@ -14,6 +14,7 @@ import {
   formatCurrencyVnd,
   formatDate,
   getErrorMessage,
+  toValidBillingMonth,
 } from '../utils/format';
 
 const INVOICE_STATUS_BADGE_CLASSES: Record<InvoiceStatus, string> = {
@@ -87,6 +88,8 @@ export function DashboardPage() {
     };
   }, []);
 
+  const billingMonthQuery = toValidBillingMonth(billingMonthFilter);
+
   const loadDashboardData = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
@@ -97,7 +100,7 @@ export function DashboardPage() {
         }),
         listInvoices({
           buildingId: buildingFilter || undefined,
-          billingMonth: billingMonthFilter || undefined,
+          billingMonth: billingMonthQuery,
         }),
       ]);
       setRooms(roomsData);
@@ -107,7 +110,7 @@ export function DashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [buildingFilter, billingMonthFilter]);
+  }, [buildingFilter, billingMonthQuery]);
 
   useEffect(() => {
     void loadDashboardData();
@@ -471,7 +474,7 @@ export function DashboardPage() {
                   Revenue Distribution
                 </h2>
                 <span className="text-xs text-slate-500">
-                  {billingMonthFilter || 'All billing months'}
+                  {billingMonthQuery || 'All billing months'}
                 </span>
               </div>
 

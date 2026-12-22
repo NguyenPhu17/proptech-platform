@@ -9,6 +9,7 @@ import {
 } from 'react';
 import * as authApi from '../api/auth.api';
 import {
+  ApiError,
   clearStoredToken,
   getStoredToken,
   setStoredToken,
@@ -71,11 +72,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
           setToken(existingToken);
           setUser(profile);
         }
-      } catch {
-        clearStoredToken();
-        if (!isCancelled) {
-          setToken(null);
-          setUser(null);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          clearStoredToken();
+          if (!isCancelled) {
+            setToken(null);
+            setUser(null);
+          }
         }
       } finally {
         if (!isCancelled) {

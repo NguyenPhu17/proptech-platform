@@ -10,10 +10,13 @@ const numberFormatter = new Intl.NumberFormat('vi-VN', {
   maximumFractionDigits: 2,
 });
 
+export const BILLING_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 const dateFormatter = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
   month: 'short',
   day: '2-digit',
+  timeZone: 'UTC',
 });
 
 const dateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -96,6 +99,11 @@ export function getErrorMessage(error: unknown, fallback: string): string {
     return error.message;
   }
   return fallback;
+}
+
+export function toValidBillingMonth(value: string): string | undefined {
+  const trimmed = value.trim();
+  return BILLING_MONTH_REGEX.test(trimmed) ? trimmed : undefined;
 }
 
 export function buildQueryString(
