@@ -52,18 +52,6 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    if (!user.isActive) {
-      this.auditLogger.log({
-        userId: user.id,
-        action: 'auth.login',
-        resource: 'auth',
-        requestId,
-        status: 'FAILURE',
-        metadata: { email, reason: 'user_inactive' },
-      });
-      throw new UnauthorizedException('Account is inactive');
-    }
-
     const isPasswordValid = await bcrypt.compare(
       dto.password,
       user.passwordHash,
@@ -79,6 +67,18 @@ export class AuthService {
         metadata: { email, reason: 'invalid_credentials' },
       });
       throw new UnauthorizedException('Invalid email or password');
+    }
+
+    if (!user.isActive) {
+      this.auditLogger.log({
+        userId: user.id,
+        action: 'auth.login',
+        resource: 'auth',
+        requestId,
+        status: 'FAILURE',
+        metadata: { email, reason: 'user_inactive' },
+      });
+      throw new UnauthorizedException('Account is inactive');
     }
 
     const payload: JwtPayload = {
@@ -197,8 +197,8 @@ export class AuthService {
           passwordHash,
           fullName: dto.fullName.trim(),
           role: dto.role,
-          phone: dto.phone ?? null,
-          telegramChatId: dto.telegramChatId ?? null,
+          phone: this.normalizeOptionalString(dto.phone),
+          telegramChatId: this.normalizeOptionalString(dto.telegramChatId),
           isActive: true,
         },
         select: SAFE_USER_SELECT,
@@ -234,5 +234,15 @@ export class AuthService {
       }
       throw error;
     }
+  }
+
+  private normalizeOptionalString(
+    value: string | null | undefined,
+  ): string | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
   }
 }

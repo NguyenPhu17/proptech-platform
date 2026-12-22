@@ -6,7 +6,7 @@ describe('validateEnv', () => {
     CORS_ORIGIN: 'http://localhost:5173',
     DATABASE_URL:
       'postgresql://proptech:password@localhost:5432/proptech_dev?schema=public',
-    JWT_SECRET: 'test-jwt-secret-key',
+    JWT_SECRET: 'test-jwt-secret-key-at-least-32-chars',
     MINIO_ENDPOINT: 'localhost',
     MINIO_ACCESS_KEY: 'minioadmin',
     MINIO_SECRET_KEY: 'test-minio-secret',
@@ -54,7 +54,7 @@ describe('validateEnv', () => {
       LOG_LEVEL: 'warn',
       CORS_ORIGIN: 'https://app.example.com',
       DATABASE_URL: baseValidEnv.DATABASE_URL,
-      JWT_SECRET: 'prod-secret',
+      JWT_SECRET: 'prod-secret-key-with-at-least-32-characters',
       JWT_EXPIRES_IN: '2h',
       MINIO_ENDPOINT: 'minio',
       MINIO_PUBLIC_URL: 'https://files.example.com',
@@ -75,7 +75,9 @@ describe('validateEnv', () => {
     expect(result.PORT).toBe(8080);
     expect(result.LOG_LEVEL).toBe(LogLevel.Warn);
     expect(result.CORS_ORIGIN).toBe('https://app.example.com');
-    expect(result.JWT_SECRET).toBe('prod-secret');
+    expect(result.JWT_SECRET).toBe(
+      'prod-secret-key-with-at-least-32-characters',
+    );
     expect(result.JWT_EXPIRES_IN).toBe('2h');
     expect(result.MINIO_ENDPOINT).toBe('minio');
     expect(result.MINIO_PUBLIC_URL).toBe('https://files.example.com');
@@ -106,6 +108,18 @@ describe('validateEnv', () => {
         JWT_SECRET: '',
       }),
     ).toThrow('JWT_SECRET');
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        JWT_SECRET: 'a'.repeat(31),
+      }),
+    ).toThrow('JWT_SECRET');
+    expect(
+      validateEnv({
+        ...baseValidEnv,
+        JWT_SECRET: 'a'.repeat(32),
+      }).JWT_SECRET,
+    ).toBe('a'.repeat(32));
     expect(() =>
       validateEnv({
         ...baseValidEnv,

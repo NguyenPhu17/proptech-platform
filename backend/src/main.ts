@@ -4,10 +4,13 @@ import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 
-function parseCorsOrigins(rawOrigin: string): string | string[] | boolean {
+function buildCorsOptions(rawOrigin: string): {
+  origin: string | string[] | boolean;
+  credentials: boolean;
+} {
   const trimmed = rawOrigin.trim();
   if (trimmed === '*') {
-    return true;
+    return { origin: '*', credentials: false };
   }
 
   const origins = trimmed
@@ -15,7 +18,18 @@ function parseCorsOrigins(rawOrigin: string): string | string[] | boolean {
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
 
-  return origins.length === 1 ? origins[0] : origins;
+  if (origins.length === 0) {
+    return { origin: false, credentials: false };
+  }
+
+  if (origins.includes('*')) {
+    return { origin: '*', credentials: false };
+  }
+
+  return {
+    origin: origins.length === 1 ? origins[0] : origins,
+    credentials: true,
+  };
 }
 
 async function bootstrap(): Promise<void> {
@@ -28,10 +42,7 @@ async function bootstrap(): Promise<void> {
   const corsOrigin = configService.getOrThrow<string>('CORS_ORIGIN');
 
   app.setGlobalPrefix('api');
-  app.enableCors({
-    origin: parseCorsOrigins(corsOrigin),
-    credentials: true,
-  });
+  app.enableCors(buildCorsOptions(corsOrigin));
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

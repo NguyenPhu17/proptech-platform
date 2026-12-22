@@ -175,21 +175,58 @@ describe('AuthService', () => {
       });
     });
 
-    it('should throw UnauthorizedException and log FAILURE when user is inactive', async () => {
+    it('should throw UnauthorizedException with invalid credentials when user is inactive and password is wrong', async () => {
       prisma.user.findUnique.mockResolvedValue({
         ...ownerActor,
         isActive: false,
         passwordHash: 'hashed-secret',
       });
+      mockedBcryptCompare.mockResolvedValue(false);
+
+      await expect(
+        service.login(
+          { email: 'owner@example.com', password: 'WrongPassword!' },
+          'req-4a',
+        ),
+      ).rejects.toThrow('Invalid email or password');
+
+      expect(mockedBcryptCompare).toHaveBeenCalledWith(
+        'WrongPassword!',
+        'hashed-secret',
+      );
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
+      expect(auditLogger.log).toHaveBeenCalledWith({
+        userId: ownerActor.id,
+        action: 'auth.login',
+        resource: 'auth',
+        requestId: 'req-4a',
+        status: 'FAILURE',
+        metadata: {
+          email: 'owner@example.com',
+          reason: 'invalid_credentials',
+        },
+      });
+    });
+
+    it('should throw UnauthorizedException and log FAILURE when user is inactive and password is valid', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...ownerActor,
+        isActive: false,
+        passwordHash: 'hashed-secret',
+      });
+      mockedBcryptCompare.mockResolvedValue(true);
 
       await expect(
         service.login(
           { email: 'owner@example.com', password: 'ValidPassword123!' },
           'req-4',
         ),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
+      ).rejects.toThrow('Account is inactive');
 
-      expect(mockedBcryptCompare).not.toHaveBeenCalled();
+      expect(mockedBcryptCompare).toHaveBeenCalledWith(
+        'ValidPassword123!',
+        'hashed-secret',
+      );
       expect(auditLogger.log).toHaveBeenCalledWith({
         userId: ownerActor.id,
         action: 'auth.login',
@@ -285,6 +322,14 @@ describe('AuthService', () => {
       );
 
       expect(result).toEqual(createdTenant);
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            phone: null,
+            telegramChatId: '123456',
+          }),
+        }),
+      );
       expect(auditLogger.log).toHaveBeenCalledWith({
         userId: ownerActor.id,
         action: 'auth.register',
@@ -491,6 +536,81 @@ describe('AuthService', () => {
           reason: 'email_exists',
         },
       });
+    });
+    it('should normalize empty or whitespace phone and telegramChatId to null', async () => {
+      const createdTenant: AuthenticatedUser = {
+        id: 'normalized-tenant-id',
+        email: 'normalized@example.com',
+        fullName: 'Normalized Tenant',
+        phone: null,
+        telegramChatId: null,
+        role: UserRole.TENANT,
+        isActive: true,
+        createdAt,
+      };
+      prisma.user.findUnique.mockResolvedValue(null);
+      mockedBcryptHash.mockResolvedValue('bcrypt-hash');
+      prisma.user.create.mockResolvedValue(createdTenant);
+
+      await service.register(
+        {
+          email: 'normalized@example.com',
+          password: 'Password123!',
+          fullName: 'Normalized Tenant',
+          role: UserRole.TENANT,
+          phone: '   ',
+          telegramChatId: '',
+        },
+        ownerActor,
+        'req-18',
+      );
+
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            phone: null,
+            telegramChatId: null,
+          }),
+        }),
+      );
+    });
+
+    it('should trim non-empty phone and telegramChatId on register', async () => {
+      const createdTenant: AuthenticatedUser = {
+        id: 'trimmed-tenant-id',
+        email: 'trimmed@example.com',
+        fullName: 'Trimmed Tenant',
+        phone: '0901234567',
+        telegramChatId: '987654',
+        role: UserRole.TENANT,
+        isActive: true,
+        createdAt,
+      };
+      prisma.user.findUnique.mockResolvedValue(null);
+      mockedBcryptHash.mockResolvedValue('bcrypt-hash');
+      prisma.user.create.mockResolvedValue(createdTenant);
+
+      await service.register(
+        {
+          email: 'trimmed@example.com',
+          password: 'Password123!',
+          fullName: 'Trimmed Tenant',
+          role: UserRole.TENANT,
+          phone: '  0901234567  ',
+          telegramChatId: '  987654  ',
+        },
+        ownerActor,
+        'req-19',
+      );
+
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            phone: '0901234567',
+            telegramChatId: '987654',
+          }),
+        }),
+      );
     });
   });
 });
