@@ -1,0 +1,20 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Terraform state & variable files
+*.tfstate
+*.tfstate.backup
+*.tfvars
+!*.tfvars.example
+.terraform/
+
+# Private keys & certificates
+*.pem
+*.key
+id_rsa*
+
+# Dependencies & build outputs
+node_modules/
+dist/
